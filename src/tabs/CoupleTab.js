@@ -416,8 +416,9 @@ const CoupleTab = memo(function CoupleTab({
           </View>
           {partnerBubbleOpen && (
             <PartnerActionBubble
-              anchor={{ cx: heartW * 0.78, top: heartBox.y + 28, h: 76 }}
+              anchor={{ cx: heartW * 0.68, top: heartBox.y + 28, h: 76 }} // 0.68 ≈ đầu con cá (không phải giữa thân)
               containerW={cardW}
+              containerH={cardH}
               colors={colors}
               canFollow={!!onOpenTheoDoi}
               callDisabled={!coupleCall?.available}

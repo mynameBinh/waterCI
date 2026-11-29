@@ -1,43 +1,55 @@
 // =============================================================================
-// PartnerActionBubble — bong bóng nổi lên phía trên con cá của người kia, kiểu menu nhanh của iOS.
-//   • Nút "Gọi" (xanh lá) cho mọi người; thêm nút "Theo dõi" khi canFollow (tài khoản embe).
-//   • Hiện: bung từ chỗ cái đuôi nhọn chạm vào cá (spring có nảy nhẹ), các nút nảy lên so le nhau, rung nhẹ.
-//     Chạm ra ngoài để đóng (thu lại nhanh). Không có timer tự đóng, không có vòng lặp -> xong là nằm yên.
-//   • Tự lật xuống phía dưới cá nếu phía trên không đủ chỗ; kẹp trong mép màn hình.
-//   • Toàn bộ chuyển động dùng native driver.
-// Props: anchor { cx, top, h } toạ độ con cá so với khung chứa (cx = tâm ngang, top = mép trên, h = cao); containerW;
-//   colors; canFollow; callDisabled; onCall; onFollow; onClose.
+// PartnerActionBubble — bong bóng nổi cạnh con cá của người kia, kiểu menu nhanh của iOS.
+//   • Hai nút dạng viên thuốc (icon + chữ nằm ngang): "Gọi" (xanh lá) cho mọi người; thêm "Theo dõi" khi canFollow.
+//   • Gọn: cao ~52px (bản cũ ~94px + nhãn dưới) nên không còn bị khung cha (overflow hidden) cắt mất.
+//   • Đuôi nhọn nằm đúng mép hộp, chỉ vào cá. Tự lật trên/dưới theo chỗ trống, kẹp trong mép khung.
+//   • Hiện bằng spring nhẹ, các nút nảy so le. Chạm ra ngoài để đóng. Không timer, không vòng lặp.
+// Props: anchor { cx, top, h } toạ độ con cá so với khung chứa; containerW; headShift (px, mặc định 0: nếu cần dời thêm đuôi nhọn về phía giữa khung); containerH (KHÔNG bắt buộc, nhưng nên truyền
+//   chiều cao khung chứa để bong bóng không bao giờ tràn ra ngoài); colors; canFollow; callDisabled; onCall; onFollow; onClose.
 // =============================================================================
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { memo, useCallback, useEffect, useMemo, useRef } from "react";
 import { Animated, Easing, Pressable, StyleSheet, Text, View } from "react-native";
 
-const ITEM_W = 66;
-const CIRCLE = 52;
-const PAD = 10;
-const GAP = 4;
-const LABEL_H = 16;
-const BOX_H = PAD * 2 + CIRCLE + 6 + LABEL_H;
-const TAIL = 12;
-const SPACE = 10; // khoảng hở giữa đuôi nhọn và cá
-const EDGE = 12;
+const BTN_H = 40;
+const PAD = 6;
+const GAP = 6;
+const BOX_H = BTN_H + PAD * 2;
+const RADIUS = BOX_H / 2;
+const TAIL = 12; // cạnh hình vuông xoay 45° làm đuôi
+const PROTRUDE = Math.round(TAIL * 0.7071); // phần đuôi nhô ra khỏi hộp
+const FISH_GAP = 4; // khoảng hở giữa chóp đuôi và cá
+const WRAP_H = BOX_H + PROTRUDE;
+const EDGE = 10;
 const CALL_GREEN = "#34C759";
 
-const PartnerActionBubble = memo(function PartnerActionBubble({ anchor, containerW, colors, canFollow, callDisabled, onCall, onFollow, onClose }) {
+const PartnerActionBubble = memo(function PartnerActionBubble({ anchor, containerW, containerH, headShift = 0, colors, canFollow, callDisabled, onCall, onFollow, onClose }) {
   const items = useMemo(
     () => [
-      { key: "call", icon: "call", label: "Gọi", bg: CALL_GREEN, disabled: !!callDisabled },
-      ...(canFollow ? [{ key: "follow", icon: "eye", label: "Theo dõi", bg: colors.primary, disabled: false }] : []),
+      { key: "call", icon: "call", label: "Gọi", w: 84, bg: CALL_GREEN, fg: "#ffffff", disabled: !!callDisabled },
+      ...(canFollow ? [{ key: "follow", icon: "eye", label: "Theo dõi", w: 110, bg: colors.primary, fg: "#ffffff", disabled: false }] : []),
     ],
     [canFollow, callDisabled, colors.primary],
   );
-  const W = PAD * 2 + items.length * ITEM_W + (items.length - 1) * GAP;
-  const total = BOX_H + TAIL + SPACE;
-  const above = anchor.top - total >= EDGE + 20; // đủ chỗ phía trên cá thì đặt trên, không thì lật xuống dưới
-  const left = Math.max(EDGE, Math.min(anchor.cx - W / 2, (containerW || W + EDGE * 2) - W - EDGE));
-  const top = above ? anchor.top - total + SPACE : anchor.top + anchor.h - SPACE; // mép trên của khối (gồm đuôi)
-  const tailX = Math.max(PAD + 12, Math.min(anchor.cx - left, W - PAD - 12));
+
+  const W = PAD * 2 + items.reduce((s, it) => s + it.w, 0) + (items.length - 1) * GAP;
+  const total = WRAP_H + FISH_GAP;
+  const fitsAbove = anchor.top - total >= EDGE;
+  const roomBelow = containerH ? containerH - (anchor.top + anchor.h) : Infinity;
+  const fitsBelow = roomBelow - total >= EDGE;
+  // ưu tiên phía trên; không đủ thì xuống dưới; cả hai đều chật thì chọn phía rộng hơn
+  const above = fitsAbove || (!fitsBelow && anchor.top >= roomBelow);
+
+  // Hai con cá quay mặt vào nhau -> đầu cá nằm lệch về phía con cá kia (vào giữa khung). Đuôi nhọn nhắm vào đầu, không phải tâm thân.
+  const dir = containerW && anchor.cx > containerW / 2 ? -1 : 1;
+  const aimX = anchor.cx + dir * headShift;
+  const left = Math.max(EDGE, Math.min(aimX - W / 2, (containerW || W + EDGE * 2) - W - EDGE));
+  let top = above ? anchor.top - FISH_GAP - WRAP_H : anchor.top + anchor.h + FISH_GAP;
+  if (containerH) top = Math.max(EDGE, Math.min(top, containerH - WRAP_H - EDGE));
+  const tailX = Math.max(RADIUS, Math.min(aimX - left, W - RADIUS));
+  const boxTop = above ? 0 : PROTRUDE;
+  const tailCenterY = above ? BOX_H : PROTRUDE; // tâm đuôi nằm đúng trên mép hộp
 
   const appear = useRef(new Animated.Value(0)).current;
   const itemAnim = useMemo(() => items.map(() => new Animated.Value(0)), [items.length]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -46,10 +58,10 @@ const PartnerActionBubble = memo(function PartnerActionBubble({ anchor, containe
   useEffect(() => {
     try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); } catch { /* thiết bị không rung */ }
     const run = Animated.parallel([
-      Animated.spring(appear, { toValue: 1, friction: 6.5, tension: 210, useNativeDriver: true }),
+      Animated.spring(appear, { toValue: 1, friction: 7, tension: 220, useNativeDriver: true }),
       ...itemAnim.map((v, i) => Animated.sequence([
-        Animated.delay(60 + i * 55),
-        Animated.spring(v, { toValue: 1, friction: 5, tension: 230, useNativeDriver: true }),
+        Animated.delay(50 + i * 50),
+        Animated.spring(v, { toValue: 1, friction: 6, tension: 240, useNativeDriver: true }),
       ])),
     ]);
     run.start();
@@ -69,70 +81,75 @@ const PartnerActionBubble = memo(function PartnerActionBubble({ anchor, containe
       try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium); } catch { /* thiết bị không rung */ }
       if (key === "call") onCall?.();
       else onFollow?.();
-      onClose?.(); // chạy hành động ngay rồi đóng, không chờ hoạt ảnh thu lại -> bấm là có phản hồi liền
+      onClose?.();
     },
     [onCall, onFollow, onClose],
   );
 
-  const dy = above ? 16 : -16;
-  const box = {
+  const dy = above ? 10 : -10;
+  const wrapAnim = {
     opacity: appear.interpolate({ inputRange: [0, 0.5, 1], outputRange: [0, 1, 1], extrapolate: "clamp" }),
     transform: [
       { translateY: appear.interpolate({ inputRange: [0, 1], outputRange: [dy, 0] }) },
-      { scale: appear.interpolate({ inputRange: [0, 1], outputRange: [0.35, 1] }) }, // spring vượt 1 một chút -> nảy
+      { scale: appear.interpolate({ inputRange: [0, 1], outputRange: [0.6, 1] }) },
     ],
-    transformOrigin: `${Math.round(tailX)}px ${above ? "100%" : "0%"}`, // phồng ra từ chỗ đuôi chạm cá (RN cũ không hỗ trợ thì phồng từ tâm)
+    transformOrigin: `${Math.round(tailX)}px ${above ? "100%" : "0%"}`, // phồng ra từ chỗ đuôi chạm cá
   };
-  const surface = colors.card || "#ffffff";
-  const border = colors.primaryBorder || colors.border || "rgba(0,0,0,0.08)";
+
+  const surface = colors.card || "#1c2636";
+  const border = colors.primaryBorder || colors.border || "rgba(255,255,255,0.16)";
+  const mutedBg = "rgba(150,160,175,0.20)";
+  const mutedFg = "rgba(200,208,220,0.55)";
 
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
-      <Animated.View style={[StyleSheet.absoluteFill, { opacity: appear.interpolate({ inputRange: [0, 1], outputRange: [0, 1] }) }]} pointerEvents="box-none">
+      <Animated.View style={[StyleSheet.absoluteFill, { opacity: appear }]} pointerEvents="box-none">
         <Pressable style={[StyleSheet.absoluteFill, styles.dim]} onPress={dismiss} accessibilityRole="button" accessibilityLabel="Đóng" />
       </Animated.View>
 
-      <Animated.View style={[styles.wrap, { left, top, width: W, height: BOX_H + TAIL }, box]} pointerEvents="box-none">
-        {/* đuôi nhọn chỉ vào con cá */}
+      <Animated.View style={[styles.wrap, { left, top, width: W, height: WRAP_H }, wrapAnim]} pointerEvents="box-none">
+        <View style={[styles.box, { backgroundColor: surface, borderColor: border, top: boxTop, height: BOX_H }]}>
+          {items.map((it, i) => {
+            const bg = it.disabled ? mutedBg : it.bg;
+            const fg = it.disabled ? mutedFg : it.fg;
+            return (
+              <Animated.View
+                key={it.key}
+                style={{
+                  width: it.w,
+                  marginLeft: i ? GAP : 0,
+                  opacity: itemAnim[i].interpolate({ inputRange: [0, 0.4, 1], outputRange: [0, 1, 1], extrapolate: "clamp" }),
+                  transform: [
+                    { translateY: itemAnim[i].interpolate({ inputRange: [0, 1], outputRange: [6, 0] }) },
+                    { scale: itemAnim[i].interpolate({ inputRange: [0, 1], outputRange: [0.8, 1] }) },
+                  ],
+                }}
+              >
+                <Pressable
+                  disabled={it.disabled}
+                  onPress={() => act(it.key)}
+                  accessibilityRole="button"
+                  accessibilityLabel={it.key === "call" ? "Gọi thoại" : "Xem theo dõi"}
+                  accessibilityState={{ disabled: it.disabled }}
+                  style={({ pressed }) => [styles.btn, { backgroundColor: bg, opacity: pressed ? 0.85 : 1, transform: [{ scale: pressed ? 0.95 : 1 }] }]}
+                >
+                  <Ionicons name={it.icon} size={18} color={fg} />
+                  <Text numberOfLines={1} allowFontScaling={false} style={[styles.label, { color: fg }]}>{it.label}</Text>
+                </Pressable>
+              </Animated.View>
+            );
+          })}
+        </View>
+
+        {/* đuôi nhọn: vẽ SAU hộp, tâm nằm đúng mép hộp nên che luôn đường viền chỗ nối -> liền khối */}
         <View
           pointerEvents="none"
           style={[
             styles.tail,
-            { left: tailX - TAIL / 2, backgroundColor: surface, borderColor: border },
-            above ? { top: BOX_H - TAIL / 2 - 1, borderRightWidth: StyleSheet.hairlineWidth, borderBottomWidth: StyleSheet.hairlineWidth } : { top: -TAIL / 2 + 1, borderLeftWidth: StyleSheet.hairlineWidth, borderTopWidth: StyleSheet.hairlineWidth },
+            { left: tailX - TAIL / 2, top: tailCenterY - TAIL / 2, backgroundColor: surface, borderColor: border },
+            above ? { borderRightWidth: 1, borderBottomWidth: 1 } : { borderLeftWidth: 1, borderTopWidth: 1 },
           ]}
         />
-        <View style={[styles.box, { backgroundColor: surface, borderColor: border, top: above ? 0 : TAIL, height: BOX_H }]}>
-          {items.map((it, i) => (
-            <Animated.View
-              key={it.key}
-              style={{
-                width: ITEM_W,
-                marginLeft: i ? GAP : 0,
-                alignItems: "center",
-                opacity: itemAnim[i].interpolate({ inputRange: [0, 0.4, 1], outputRange: [0, 1, 1], extrapolate: "clamp" }),
-                transform: [
-                  { translateY: itemAnim[i].interpolate({ inputRange: [0, 1], outputRange: [10, 0] }) },
-                  { scale: itemAnim[i].interpolate({ inputRange: [0, 1], outputRange: [0.5, 1] }) },
-                ],
-              }}
-            >
-              <Pressable
-                disabled={it.disabled}
-                onPress={() => act(it.key)}
-                accessibilityRole="button"
-                accessibilityLabel={it.key === "call" ? "Gọi thoại" : "Xem theo dõi"}
-                accessibilityState={{ disabled: it.disabled }}
-                style={({ pressed }) => ({ alignItems: "center", opacity: it.disabled ? 0.4 : pressed ? 0.8 : 1, transform: [{ scale: pressed ? 0.92 : 1 }] })}
-              >
-                <View style={[styles.circle, { backgroundColor: it.bg }]}>
-                  <Ionicons name={it.icon} size={25} color="#ffffff" />
-                </View>
-                <Text numberOfLines={1} allowFontScaling={false} style={[styles.label, { color: colors.text }]}>{it.label}</Text>
-              </Pressable>
-            </Animated.View>
-          ))}
-        </View>
       </Animated.View>
     </View>
   );
@@ -141,25 +158,26 @@ const PartnerActionBubble = memo(function PartnerActionBubble({ anchor, containe
 export default PartnerActionBubble;
 
 const styles = StyleSheet.create({
-  dim: { backgroundColor: "rgba(0,0,0,0.12)" },
+  dim: { backgroundColor: "rgba(0,0,0,0.10)" },
   wrap: { position: "absolute" },
   box: {
     position: "absolute",
     left: 0,
     right: 0,
-    borderRadius: 24,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: RADIUS,
+    borderWidth: 1,
     paddingHorizontal: PAD,
     paddingVertical: PAD,
     flexDirection: "row",
+    alignItems: "center",
     justifyContent: "center",
     shadowColor: "#000",
-    shadowOpacity: 0.22,
-    shadowRadius: 16,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 10,
+    shadowOpacity: 0.3,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 8,
   },
   tail: { position: "absolute", width: TAIL, height: TAIL, transform: [{ rotate: "45deg" }], borderRadius: 2 },
-  circle: { width: CIRCLE, height: CIRCLE, borderRadius: CIRCLE / 2, alignItems: "center", justifyContent: "center" },
-  label: { marginTop: 6, fontSize: 11.5, fontWeight: "700", height: LABEL_H },
+  btn: { height: BTN_H, borderRadius: BTN_H / 2, flexDirection: "row", alignItems: "center", justifyContent: "center" },
+  label: { marginLeft: 6, fontSize: 14, fontWeight: "700", includeFontPadding: false },
 });

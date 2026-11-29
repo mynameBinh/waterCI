@@ -28,6 +28,7 @@ import { useInboxBubbles } from "../components/assistant/inbox/AssistantInbox";
 import { useAssistantSync } from "../components/assistant/hooks/useAssistantSync";
 import { useCouple } from "../components/couple/CoupleSheet";
 import useCoupleCall from "../components/couple/call/useCoupleCall";
+import CoupleCallModal from "../components/couple/call/CoupleCallModal";
 import { useApi } from "../hooks/useApi";
 import CameraOverlay from "../components/CameraOverlay";
 import FloatingAIButton from "../components/FloatingAIButton";
@@ -1725,56 +1726,16 @@ export default function DashboardScreen({ token, onLogout }) {
         </View>
       </Modal>
 
-      {/* ── CUỘC GỌI CẶP ĐÔI ── */}
-      {coupleCall.ui.phase !== "idle" && (
-        <Modal
-          visible
-          transparent
-          animationType="fade"
-          onRequestClose={coupleCall.ui.phase === "ringing" ? coupleCall.hangup : coupleCall.hangup}
-        >
-          <View style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(0,0,0,0.72)", paddingHorizontal: 24 }}>
-            <View style={{ width: "100%", maxWidth: 360, borderRadius: 28, padding: 24, alignItems: "center", backgroundColor: colors.card }}>
-              <View style={{ width: 76, height: 76, borderRadius: 38, alignItems: "center", justifyContent: "center", backgroundColor: colors.primarySoft }}>
-                <Ionicons name="call" size={36} color={colors.primary} />
-              </View>
-              <Text style={{ marginTop: 16, fontSize: 20, fontWeight: "800", color: colors.text }}>
-                {coupleCall.ui.partner || couple?.c?.partner_username || "Người ấy"}
-              </Text>
-              <Text style={{ marginTop: 8, minHeight: 20, textAlign: "center", color: colors.textMuted }}>
-                {coupleCall.ui.note || (
-                  coupleCall.ui.phase === "ringing" ? "Đang gọi đến…" :
-                  coupleCall.ui.phase === "calling" ? "Đang gọi…" :
-                  coupleCall.ui.phase === "active" ? "Đang trong cuộc gọi" :
-                  coupleCall.ui.phase === "connecting" ? "Đang kết nối…" : ""
-                )}
-              </Text>
-              {coupleCall.ui.phase === "ringing" ? (
-                <View style={{ flexDirection: "row", gap: 18, marginTop: 24 }}>
-                  <TouchableOpacity onPress={coupleCall.hangup} style={{ width: 64, height: 64, borderRadius: 32, alignItems: "center", justifyContent: "center", backgroundColor: "#ff453a" }}>
-                    <Ionicons name="call" size={28} color="#ffffff" style={{ transform: [{ rotate: "135deg" }] }} />
-                  </TouchableOpacity>
-                  <TouchableOpacity onPress={coupleCall.accept} style={{ width: 64, height: 64, borderRadius: 32, alignItems: "center", justifyContent: "center", backgroundColor: "#34C759" }}>
-                    <Ionicons name="call" size={28} color="#ffffff" />
-                  </TouchableOpacity>
-                </View>
-              ) : coupleCall.ui.phase !== "ended" ? (
-                <View style={{ flexDirection: "row", gap: 14, marginTop: 24 }}>
-                  <TouchableOpacity onPress={coupleCall.toggleMute} style={{ width: 56, height: 56, borderRadius: 28, alignItems: "center", justifyContent: "center", backgroundColor: coupleCall.ui.muted ? colors.primary : colors.primarySoft }}>
-                    <Ionicons name={coupleCall.ui.muted ? "mic-off" : "mic"} size={24} color={coupleCall.ui.muted ? "#ffffff" : colors.primary} />
-                  </TouchableOpacity>
-                  <TouchableOpacity onPress={coupleCall.toggleSpeaker} style={{ width: 56, height: 56, borderRadius: 28, alignItems: "center", justifyContent: "center", backgroundColor: coupleCall.ui.speaker ? colors.primary : colors.primarySoft }}>
-                    <Ionicons name={coupleCall.ui.speaker ? "volume-high" : "volume-medium"} size={24} color={coupleCall.ui.speaker ? "#ffffff" : colors.primary} />
-                  </TouchableOpacity>
-                  <TouchableOpacity onPress={coupleCall.hangup} style={{ width: 56, height: 56, borderRadius: 28, alignItems: "center", justifyContent: "center", backgroundColor: "#ff453a" }}>
-                    <Ionicons name="call" size={25} color="#ffffff" style={{ transform: [{ rotate: "135deg" }] }} />
-                  </TouchableOpacity>
-                </View>
-              ) : null}
-            </View>
-          </View>
-        </Modal>
-      )}
+      {/* ── CUỘC GỌI CẶP ĐÔI ── (khi __DEV__: có chip "Xem thử" để xem giao diện không cần gọi thật) */}
+      <CoupleCallModal
+        ui={coupleCall.ui}
+        colors={colors}
+        partnerName={coupleCall.ui.partner || couple?.c?.partner_username || "Người ấy"}
+        onAccept={coupleCall.accept}
+        onHangup={coupleCall.hangup}
+        onToggleMute={coupleCall.toggleMute}
+        onToggleSpeaker={coupleCall.toggleSpeaker}
+      />
 
       {/* ── NÚT AI NỔI (kéo thả kiểu AssistiveTouch, hiện ở mọi tab) ── */}
       <FloatingAIButton

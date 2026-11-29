@@ -397,6 +397,9 @@ const CoupleHome = ({ colors, couple, avatars, settingsOpen, onCloseSettings }) 
 
 export default CoupleHome;
 
+// Chiều cao tối thiểu của 2 thẻ Nhật ký / Kỷ niệm (pt). Chưa đủ thì tăng số này, ví dụ 190, 200.
+const TILE_MIN_H = 184;
+
 const styles = StyleSheet.create({
   card: { borderRadius: 16, padding: 14, marginBottom: 12 },
   cardTitle: { fontSize: 14.5, fontWeight: "800" },
@@ -419,7 +422,7 @@ const styles = StyleSheet.create({
   leftRow: { flexDirection: "row", alignItems: "center", gap: 5, marginTop: 6 },
   leftText: { flex: 1, fontSize: 12 },
   tiles: { flexDirection: "row", gap: 12, alignItems: "stretch", marginBottom: 12 },
-  tile: { flex: 1, borderRadius: 16, padding: 12, minHeight: 150 },
+  tile: { flex: 1, borderRadius: 16, padding: 12, minHeight: TILE_MIN_H },
   tileDiary: { flex: 1.45 },
   tileHead: { flexDirection: "row", alignItems: "center", marginBottom: 8 },
   dot: { width: 8, height: 8, borderRadius: 4, marginLeft: 6 },
