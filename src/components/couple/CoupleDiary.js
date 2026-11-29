@@ -30,8 +30,8 @@ import {
   View,
 } from "react-native";
 import { Avatar } from "../Avatar";
-import { Btn, Input } from "./AgentHomeCards";
-import { ACCENTS, useTheme } from "../../context/ThemeContext"; // ⚠️ chỉnh đường dẫn tới ThemeContext.js cho đúng thư mục của bạn
+import { Btn, Input } from "../shared/FormControls";
+import { ACCENTS, useTheme } from "../../context/ThemeContext";
 
 const PAGE = 14; // số ngày mỗi trang khi cuộn tải thêm (server giới hạn 31)
 const FIRST_PAGE = 7; // trang ĐẦU nhỏ hơn -> server trả nhanh hơn; thiếu thì tự tải thêm cho đầy khung

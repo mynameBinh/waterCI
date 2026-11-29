@@ -7,7 +7,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useState } from "react";
 import { Alert, StyleSheet, Switch, Text, View } from "react-native";
 import { Avatar } from "../Avatar";
-import { Btn, Input } from "./AgentHomeCards";
+import { Btn, Input } from "../shared/FormControls";
 import CoupleHeart from "./CoupleHeart";
 
 const STEPS = [

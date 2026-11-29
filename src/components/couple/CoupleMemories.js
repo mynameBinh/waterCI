@@ -9,7 +9,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Haptics from "expo-haptics";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Animated, Easing, ScrollView, StyleSheet, Text, TouchableOpacity, TouchableWithoutFeedback, View } from "react-native";
-import { Btn, Input } from "./AgentHomeCards";
+import { Btn, Input } from "../shared/FormControls";
 import { Skeleton } from "./CoupleDiary";
 import FlameStreak from "./FlameStreak";
 

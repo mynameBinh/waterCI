@@ -26,7 +26,7 @@ try {
 export const INBOX_TASK = "inbox-local-notify";
 const CREDS_KEY = "inbox_notify_creds_v1";
 const NOTIFIED_KEY = "inbox_notified_v1"; // mảng id đã báo (giữ 200 id gần nhất)
-const BUBBLED_KEY = "inbox_bubbled_v1"; // mảng id đã hiện bong bóng AI (AgentHomeCards)
+const BUBBLED_KEY = "inbox_bubbled_v1"; // mảng id đã hiện bong bóng AI (AssistantInbox)
 const PARTNER_BUBBLED_KEY = "partner_chat_bubbled_v1"; // id chat lớn nhất đã hiện bong bóng ở nút người kia (usePartnerChat)
 const NOTIFY_KINDS = ["chat"]; // thêm kind khác vào đây nếu muốn báo cả loại đó
 const unread = (it) => !(it?.read || it?.is_read || it?.read_at);

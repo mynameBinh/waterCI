@@ -1,5 +1,5 @@
 // =============================================================================
-// AgentActionCards — thẻ dưới tin nhắn của AI khi AI đã LÀM việc gì đó:
+// AssistantActionCards — thẻ thao tác dưới tin nhắn của trợ lý AI:
 //   • confirm: việc nhạy cảm (xoá mục tiêu, nhắn cho người kia, đổi mục tiêu nước...) -> [Đồng ý] / [Huỷ].
 //              Việc CHỈ xảy ra khi bạn bấm Đồng ý (server chặn, AI không tự chạy được).
 //   • action : việc nhẹ AI đã làm (đặt nhắc, lưu ngày đặc biệt...) -> dòng xác nhận + nút Hoàn tác.
@@ -126,7 +126,7 @@ const Card = memo(function Card({ a, colors, api }) {
   );
 });
 
-const AgentActionCards = memo(function AgentActionCards({ actions, colors, api }) {
+const AssistantActionCards = memo(function AssistantActionCards({ actions, colors, api }) {
   if (!actions || !actions.length) return null;
   return (
     <View style={styles.wrap}>
@@ -137,7 +137,7 @@ const AgentActionCards = memo(function AgentActionCards({ actions, colors, api }
   );
 });
 
-export default AgentActionCards;
+export default AssistantActionCards;
 
 const styles = StyleSheet.create({
   wrap: { marginTop: 8, gap: 6 },

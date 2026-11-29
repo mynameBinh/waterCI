@@ -10,7 +10,10 @@
     "ios": {
       "icon": "./assets/avata/whale-avata/app-whale.png",
       "bundleIdentifier": "com.tbinh.waterCheckIn",
-      "deploymentTarget": "16.4"
+      "deploymentTarget": "16.4",
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "Ứng dụng cần micro để thực hiện cuộc gọi thoại giữa hai người trong cặp đôi."
+      }
     },
     "android": {
       "adaptiveIcon": {
@@ -21,7 +24,11 @@
       "package": "com.tbinh.waterCheckIn",
       "permissions": [
         "android.permission.SCHEDULE_EXACT_ALARM",
-        "android.permission.RECEIVE_BOOT_COMPLETED"
+        "android.permission.RECEIVE_BOOT_COMPLETED",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.BLUETOOTH",
+        "android.permission.BLUETOOTH_CONNECT"
       ]
     },
     "web": {

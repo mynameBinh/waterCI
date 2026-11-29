@@ -11,12 +11,13 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, Image, Platform, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Btn } from "../components/agent/AgentHomeCards";
-import { Skeleton } from "../components/agent/CoupleDiary";
-import CoupleHeart, { coupleSeat } from "../components/agent/CoupleHeart";
-import CoupleHome from "../components/agent/CoupleHome";
-import { LinkIntro, LinkWaiting } from "../components/agent/CoupleLink";
-import { coupleHeartProps } from "../components/agent/CoupleSheet";
+import { Skeleton } from "../components/couple/CoupleDiary";
+import CoupleHeart, { coupleSeat } from "../components/couple/CoupleHeart";
+import CoupleHome from "../components/couple/CoupleHome";
+import { LinkIntro, LinkWaiting } from "../components/couple/CoupleLink";
+import { coupleHeartProps } from "../components/couple/CoupleSheet";
+import PartnerActionBubble from "../components/couple/PartnerActionBubble";
+import { Btn } from "../components/shared/FormControls";
 import { avatarSource, useAvatarUri } from "../components/Avatar";
 import { useTheme } from "../context/ThemeContext";
 
@@ -65,6 +66,7 @@ const CoupleTab = memo(function CoupleTab({
   onAiSeat,
   aiSeated = false,
   onOpenTheoDoi,
+  coupleCall,
   bottomPad = 110,
 }) {
   const { colors, accentKey } = useTheme();
@@ -75,6 +77,7 @@ const CoupleTab = memo(function CoupleTab({
 
   // ── state mở bảng Tuỳ chỉnh ──
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [partnerBubbleOpen, setPartnerBubbleOpen] = useState(false);
 
   // ── tải lại khi check-in xong / vừa mở tab ──
   const lastSync = useRef(coupleSync);
@@ -408,9 +411,21 @@ const CoupleTab = memo(function CoupleTab({
               hideMine={hideMine}
               {...heartP}
               celebrate={!skipCeleb}
-              onPartnerPress={onOpenTheoDoi}
+              onPartnerPress={linked ? () => setPartnerBubbleOpen(true) : undefined}
             />
           </View>
+          {partnerBubbleOpen && (
+            <PartnerActionBubble
+              anchor={{ cx: heartW * 0.78, top: heartBox.y + 28, h: 76 }}
+              containerW={cardW}
+              colors={colors}
+              canFollow={!!onOpenTheoDoi}
+              callDisabled={!coupleCall?.available}
+              onCall={() => coupleCall?.start()}
+              onFollow={onOpenTheoDoi}
+              onClose={() => setPartnerBubbleOpen(false)}
+            />
+          )}
         </View>
       )}
 

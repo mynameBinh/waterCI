@@ -1,81 +1,9 @@
 // =============================================================================
-// AgentHomeCards — thẻ ở màn hình chính:
-//   Hộp thư (nhắc nhở / tin nhắn từ người kia / nhắc nhẹ của AI / ngày đặc biệt / mốc bên nhau / bản tin tuần / chấp nhận cặp đôi...)
-//   KHÔNG còn hiện thành thẻ chèn ở tab check-in nước nữa: useInboxBubbles lấy tin chưa đọc rồi cho nút AI nổi (FloatingAIButton)
-//   phát từng tin dưới dạng bong bóng chat.
-// (Chức năng "Cặp đôi" nay nằm ở tab "Tôi": xem CoupleSheet.js.)
-// File này cũng export vài helper dùng chung: useAgentApi, useRefreshOnActive, useInboxBubbles, Btn, Input.
-// Tự gọi API (token + authFetch), không phụ thuộc state của Dashboard.
+// Hộp thư trợ lý: xếp hàng và hiện tin chưa đọc qua bong bóng của nút AI.
 // =============================================================================
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  ActivityIndicator,
-  AppState,
-  StyleSheet,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  View,
-} from "react-native";
-import { useTheme } from "../../context/ThemeContext";
-
-export function useAgentApi(token, apiBase, authFetch) {
-  return useCallback(
-    async (path, options = {}) => {
-      const doFetch = authFetch || fetch;
-      const res = await doFetch(`${apiBase}${path}`, {
-        ...options,
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}`, ...(options.headers || {}) },
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(typeof data?.detail === "string" ? data.detail : "Có lỗi xảy ra, bạn thử lại nhé.");
-      return data;
-    },
-    [token, apiBase, authFetch],
-  );
-}
-
-// chạy lại khi mở app / quay lại app
-export function useRefreshOnActive(load) {
-  useEffect(() => {
-    load();
-    const sub = AppState.addEventListener("change", (s) => s === "active" && load());
-    return () => sub.remove();
-  }, [load]);
-}
-
-export const Btn = ({ colors, label, onPress, busy, ghost, disabled, style }) => (
-  <TouchableOpacity
-    onPress={onPress}
-    disabled={busy || disabled}
-    activeOpacity={0.8}
-    accessibilityRole="button"
-    accessibilityLabel={label}
-    accessibilityState={{ disabled: !!(busy || disabled), busy: !!busy }}
-    style={[
-      styles.btn,
-      ghost
-        ? { borderWidth: 1, borderColor: colors.border, backgroundColor: "transparent", opacity: disabled ? 0.5 : 1 }
-        : { backgroundColor: colors.primary, opacity: disabled ? 0.5 : 1 },
-      style,
-    ]}
-  >
-    {busy ? (
-      <ActivityIndicator size="small" color={ghost ? colors.primary : "#fff"} />
-    ) : (
-      <Text style={[styles.btnText, { color: ghost ? colors.text : "#fff" }]}>{label}</Text>
-    )}
-  </TouchableOpacity>
-);
-
-export const Input = ({ colors, ...p }) => (
-  <TextInput
-    placeholderTextColor={colors.textMuted}
-    {...p}
-    style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.background }, p.style]}
-  />
-);
+import { AppState } from "react-native";
 
 // ── Hộp thư -> bong bóng chat của nút AI nổi ────────────────────────────────
 export const INBOX_LABEL = {
@@ -213,13 +141,3 @@ export function useInboxBubbles({ api, enabled = true, paused = false, bubble = 
 
   return { items, unread: items.filter(isInboxUnread).length, refresh: load, markRead };
 }
-
-// Không còn thẻ nào ở màn hình chính (giữ export mặc định để nơi nào còn import cũ không lỗi)
-const AgentHomeCards = () => null;
-export default AgentHomeCards;
-
-const styles = StyleSheet.create({
-  input: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8, fontSize: 14 },
-  btn: { minWidth: 72, height: 38, borderRadius: 10, alignItems: "center", justifyContent: "center", paddingHorizontal: 14 },
-  btnText: { fontWeight: "700", fontSize: 13.5 },
-});

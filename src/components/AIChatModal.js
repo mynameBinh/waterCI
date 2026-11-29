@@ -58,8 +58,8 @@ import {
 } from "./chatFiles";
 import ChatPlusSheet, { CHAT_MODELS } from "./ChatPlusSheet";
 import ChoiceButtons from "./fileTools/ChoiceButtons";
-import AgentActionCards from "./agent/AgentActionCards"; // >>> water_agent
-import { INBOX_LABEL, isInboxUnread } from "./agent/AgentHomeCards";
+import AssistantActionCards from "./assistant/actions/AssistantActionCards";
+import { INBOX_LABEL, isInboxUnread } from "./assistant/inbox/AssistantInbox";
 import { applyFileMeta, extractChoices, extractFromAttrs, googleLinks, SERVER_FORMATS } from "./fileTools/exportMeta";
 import FileCardV2 from "./fileTools/FileCardV2";
 import { GoogleAccountSheet } from "./fileTools/GoogleAccountSection";
@@ -3970,7 +3970,7 @@ const AIChatModal = memo(function AIChatModal({
                 </View>
               )}
               {!!item.actions?.length && ( // >>> water_agent
-                <AgentActionCards
+                <AssistantActionCards
                   actions={item.actions}
                   colors={colors}
                   api={api}

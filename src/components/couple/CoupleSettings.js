@@ -8,7 +8,7 @@ import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { useEffect, useState } from "react";
 import { Alert, ScrollView, StyleSheet, Switch, Text, TouchableOpacity, View } from "react-native";
-import { Btn } from "./AgentHomeCards";
+import { Btn } from "../shared/FormControls";
 import CoupleHeart from "./CoupleHeart";
 import { colorOf, DEFAULT_HEART, HEART_COLORS, HEART_WAVES } from "./CoupleHeartCatalog";
 

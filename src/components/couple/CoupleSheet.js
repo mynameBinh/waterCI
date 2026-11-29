@@ -1,5 +1,5 @@
 // =============================================================================
-// CoupleSheet — chức năng "Cặp đôi" cho tab "Tôi":
+// CoupleSheet — dữ liệu và các bảng chức năng của khu vực "Cặp đôi":
 //   - useCouple(api, enabled, username): tải / làm mới trạng thái liên kết + các hành động (liên kết, huỷ liên kết, chia sẻ,
 //     trả lời câu hỏi, lưu kiểu nhịp tim) + `run(fn)` để các tab chạy hành động riêng (đặt busy / báo lỗi / tải lại trạng thái).
 //   - Câu hỏi hôm nay đã chuyển sang tab "Nhật ký" (thẻ "hôm nay" ở đầu). Tab "Hôm nay" = tim đôi + "Giữ chuỗi hôm nay"
@@ -14,7 +14,8 @@ import * as Haptics from "expo-haptics";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Ionicons } from "@expo/vector-icons";
 import { RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
-import { Btn, useRefreshOnActive } from "./AgentHomeCards";
+import { Btn } from "../shared/FormControls";
+import { useRefreshOnActive } from "../../hooks/useRefreshOnActive";
 import { DiaryTab, Skeleton, useDiary } from "./CoupleDiary";
 import CoupleHeart from "./CoupleHeart";
 import { colorOf, DEFAULT_HEART } from "./CoupleHeartCatalog";

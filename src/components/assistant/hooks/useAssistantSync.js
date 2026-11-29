@@ -1,5 +1,5 @@
 // =============================================================================
-// useAgentSync — đồng bộ nhắc nhở do AI/server tạo thành THÔNG BÁO CỤC BỘ trên máy.
+// useAssistantSync — đồng bộ nhắc nhở do trợ lý/server tạo thành thông báo cục bộ.
 // Không cần push APNs nên chạy được với bản IPA sideload. Mỗi lần mở app / quay lại app:
 //   1) lấy ≤20 nhắc gần nhất từ /api/reminders/upcoming,
 //   2) huỷ các thông báo agent cũ rồi lên lịch lại (không đụng tới nhắc uống nước của app),
@@ -13,7 +13,7 @@ import { AppState } from "react-native";
 
 const KIND = "agent_reminder";
 
-export async function syncAgentReminders({ token, apiBase, authFetch }) {
+export async function syncAssistantReminders({ token, apiBase, authFetch }) {
   const perm = await Notifications.getPermissionsAsync();
   if (!perm?.granted && perm?.status !== "granted") return 0;
 
@@ -49,13 +49,13 @@ export async function syncAgentReminders({ token, apiBase, authFetch }) {
   return n;
 }
 
-export function useAgentSync({ token, apiBase, authFetch }) {
+export function useAssistantSync({ token, apiBase, authFetch }) {
   const busy = useRef(false);
   const run = useCallback(async () => {
     if (!token || busy.current) return;
     busy.current = true;
     try {
-      await syncAgentReminders({ token, apiBase, authFetch });
+      await syncAssistantReminders({ token, apiBase, authFetch });
     } catch {
       /* offline: giữ lịch cũ */
     } finally {
