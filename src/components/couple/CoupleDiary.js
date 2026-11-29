@@ -456,10 +456,17 @@ const Composer = ({ colors, busy, onAdd, inCard }) => {
 // Ô trả lời câu hỏi hôm nay (người kia chỉ thấy sau khi mình trả lời — server quyết định)
 const AnswerBox = ({ colors, busy, onAnswer, err }) => {
   const [text, setText] = useState("");
+  const [sending, setSending] = useState(false);
   const send = async () => {
-    if (await onAnswer(text.trim())) {
-      buzz("ok");
-      setText("");
+    if (sending) return;
+    setSending(true);
+    try {
+      if (await onAnswer(text.trim())) {
+        buzz("ok");
+        setText("");
+      }
+    } finally {
+      setSending(false);
     }
   };
   return (
@@ -468,7 +475,7 @@ const AnswerBox = ({ colors, busy, onAnswer, err }) => {
         <Input colors={colors} value={text} onChangeText={setText} multiline maxLength={MAX_NOTE}
           placeholder="Viết câu trả lời của bạn…" style={{ flex: 1, maxHeight: 120, backgroundColor: colors.card }}
           accessibilityLabel="Trả lời câu hỏi hôm nay" />
-        <SendBtn colors={colors} busy={busy} disabled={!text.trim()} onPress={send} label="Gửi câu trả lời" />
+        <SendBtn colors={colors} busy={busy || sending} disabled={!text.trim()} onPress={send} label="Gửi câu trả lời" />
       </View>
       <Counter colors={colors} n={text.length} left />
       <Text style={[styles.hint, { color: colors.textMuted }]}>Người ấy sẽ xem được câu trả lời của bạn sau khi cũng trả lời.</Text>
@@ -477,7 +484,7 @@ const AnswerBox = ({ colors, busy, onAnswer, err }) => {
   );
 };
 
-const DayCard = memo(function DayCard({ colors, day, avatars, partnerName, accent, busy, showLine, onAdd, onEdit, onRemove, onAnswer, answerErr }) {
+const DayCard = memo(function DayCard({ colors, day, avatars, partnerName, accent, busy, answerBusy, showLine, onAdd, onEdit, onRemove, onAnswer, answerErr }) {
   const myAv = { uri: avatars.myUri, source: avatars.myUri ? null : avatars.mySource };
   const pAv = { source: avatars.partnerSource };
   const hasMyNote = day.notes.some((n) => n.mine);
@@ -529,7 +536,7 @@ const DayCard = memo(function DayCard({ colors, day, avatars, partnerName, accen
       {preAnswer ? (
         <>
           {partnerBlock}
-          <AnswerBox colors={colors} busy={busy} onAnswer={onAnswer} err={answerErr} />
+          <AnswerBox colors={colors} busy={answerBusy} onAnswer={onAnswer} err={answerErr} />
         </>
       ) : (
         <>
@@ -587,7 +594,7 @@ const MonthRow = ({ colors, title }) => (
   </View>
 );
 // bottomInset: phần đệm đáy (safe area) do khung cha truyền vào; danh sách cuộn tới sát đáy bảng và tự chừa chỗ này ở cuối.
-export const DiaryTab = ({ colors, diary, avatars = {}, partnerName, partnerAccent, refreshControl, todayInfo, onAnswer, answerErr, bottomInset = 0 }) => {
+export const DiaryTab = ({ colors, diary, avatars = {}, partnerName, partnerAccent, refreshControl, todayInfo, onAnswer, answerBusy = false, answerErr, bottomInset = 0 }) => {
   const { isDark } = useTheme();
   const accent = useMemo(() => partnerPalette(partnerAccent, isDark), [partnerAccent, isDark]);
   const view = useRef(0);
@@ -678,7 +685,7 @@ export const DiaryTab = ({ colors, diary, avatars = {}, partnerName, partnerAcce
           if (it.type === "month") return <MonthRow key={it.key} colors={colors} title={it.title} />;
           if (it.type === "gap") return <GapRow key={it.key} colors={colors} count={it.count} showLine={showLine} />;
           return (
-            <DayCard key={it.key} colors={colors} day={it.day} avatars={avatars} partnerName={partnerName} accent={accent} busy={busy} showLine={showLine}
+            <DayCard key={it.key} colors={colors} day={it.day} avatars={avatars} partnerName={partnerName} accent={accent} busy={busy} answerBusy={answerBusy} showLine={showLine}
               onAdd={addNote} onEdit={editNote} onRemove={removeNote} onAnswer={onAnswer} answerErr={answerErr} />
           );
         })}

@@ -363,7 +363,7 @@ const CoupleHome = ({ colors, couple, avatars, settingsOpen, onCloseSettings }) 
 
   const answer = async (text) => {
     const ok = await couple.sendAnswer(text);
-    if (ok) diary.reload();
+    if (ok) await diary.reload();
     return ok;
   };
   const partnerName = c.partner_username;
@@ -381,7 +381,7 @@ const CoupleHome = ({ colors, couple, avatars, settingsOpen, onCloseSettings }) 
       <BottomSheet visible={sheet === "diary"} onClose={close} title="Nhật ký" colors={colors} flushBottom>
         <DiaryTab bottomInset={sheetBottomPad} colors={colors} diary={diary} avatars={avatars} partnerName={partnerName} partnerAccent={c.partner_theme?.accent}
           refreshControl={diaryRefresh}
-          todayInfo={{ question: c.question, my_answer: c.my_answer, partner_answer: c.partner_answer }} onAnswer={answer} answerErr={couple.err} />
+          todayInfo={{ question: c.question, my_answer: c.my_answer, partner_answer: c.partner_answer }} onAnswer={answer} answerBusy={couple.busy} answerErr={couple.err} />
       </BottomSheet>
       <BottomSheet visible={sheet === "memories"} onClose={close} title="Kỷ niệm" colors={colors}>
         <MemoriesTab colors={colors} couple={couple} together={together} weekly={weekly} avatars={avatars} partnerName={partnerName}

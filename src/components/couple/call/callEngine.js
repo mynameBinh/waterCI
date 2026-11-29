@@ -3,21 +3,22 @@
 // Lớp JS thuần (không React) để test được; useCoupleCall.js chỉ bọc lại cho React.
 //
 // Tiết kiệm pin / nóng máy (khớp integrations/calls/CLIENT.md ở backend):
-//   • chỉ âm thanh, Opus ~20 kbps + DTX + gói 40 ms (lấy từ /api/call/config), ICE KHÔNG trickle (gửi đúng 1 sdp mỗi bên)
+//   • chỉ âm thanh, Opus ~24 kbps + DTX + gói 20 ms (lấy từ /api/call/config), ICE KHÔNG trickle
 //   • state chỉ đổi khi chuyển trạng thái / bật tắt mic-loa: KHÔNG có timer cập nhật mỗi giây, KHÔNG getStats()
-//   • WebSocket do hook mở khi app ở foreground và đóng khi xuống nền (trừ lúc đang gọi); không ping
+//   • WebSocket đóng khi xuống nền nếu rảnh; chỉ ping một lần lúc quay lại foreground trong cuộc gọi
 //   • kết thúc là dọn sạch: pc.close(), dừng track, InCallManager.stop(), xoá mọi timer
 // =============================================================================
 
 const FALLBACK_AUDIO = {
-  fmtp: "minptime=20;useinbandfec=1;usedtx=1;stereo=0;sprop-stereo=0;maxaveragebitrate=20000;maxplaybackrate=16000",
-  ptime: 40,
+  fmtp: "minptime=20;useinbandfec=1;usedtx=1;stereo=0;sprop-stereo=0;maxaveragebitrate=24000;maxplaybackrate=48000",
+  ptime: 20,
 };
-const MAX_BITRATE = 20000;
+const MAX_BITRATE = 24000;
 const ICE_WAIT_MS = 2000; // đợi gom candidate tối đa ngần này rồi gửi sdp
 const CONNECT_TIMEOUT_MS = 30000; // nghe máy rồi mà không nối được âm thanh -> bỏ
-const DISCONNECT_GRACE_MS = 10000; // rớt mạng tạm thời: chờ WebRTC tự nối lại
+const DISCONNECT_GRACE_MS = 30000; // chờ ICE và signaling khôi phục sau khi đổi mạng / app về foreground
 const WS_READY_MS = 6000;
+const PONG_TIMEOUT_MS = 5000;
 const ENDED_SHOW_MS = 1400; // hiện chữ "Đã kết thúc..." rồi về idle
 const RING_HAPTIC_MS = 1600;
 
@@ -72,6 +73,7 @@ export class CallEngine {
     this.gen = 0; // tăng mỗi cuộc gọi mới / kết thúc -> bỏ kết quả await của cuộc gọi cũ
     this.role = null;
     this.pc = null;
+    this._renegotiating = false;
     this.stream = null;
     this.offer = null;
     this._cfg = null;
@@ -118,6 +120,8 @@ export class CallEngine {
       if (this.ws !== ws) return; // đã bị thay bằng kết nối mới
       this.ws = null;
       this.wsReady = false;
+      clearTimeout(this._t.pong);
+      this._t.pong = null;
       this._resolveReady?.(false);
       this._onWsClosed();
     };
@@ -160,6 +164,25 @@ export class CallEngine {
       return true;
     }
     return false;
+  }
+
+  onAppForeground() {
+    if (!this.wanted) return;
+    if (this.state.phase !== "active") {
+      if (!this.ws) this.connect();
+      return;
+    }
+    const ws = this.ws;
+    if (!ws || ws.readyState !== 1 || !this.wsReady) {
+      if (!ws || ws.readyState > 1) this.connect();
+      return;
+    }
+    if (!this._send({ t: "ping" })) return;
+    clearTimeout(this._t.pong);
+    this._t.pong = setTimeout(() => {
+      this._t.pong = null;
+      if (this.ws === ws && this.wsReady) ws.close();
+    }, PONG_TIMEOUT_MS);
   }
 
   dispose() {
@@ -221,7 +244,11 @@ export class CallEngine {
 
   toggleSpeaker() {
     const speaker = !this.state.speaker;
-    try { this.incall?.setForceSpeakerphoneOn?.(speaker); } catch { /* bỏ qua */ }
+    try {
+      this.incall?.setForceSpeakerphoneOn?.(speaker);
+      if (speaker) this.incall?.stopProximitySensor?.();
+      else this.incall?.startProximitySensor?.();
+    } catch { /* bỏ qua */ }
     this._set({ speaker });
   }
 
@@ -268,7 +295,17 @@ export class CallEngine {
       case "err": this._finish(m.m === "not_linked" ? "Chưa liên kết cặp đôi" : m.m === "rate" ? "Gọi liên tục quá nhanh, thử lại sau" : "Có lỗi, thử lại nhé"); break;
       case "peer_off": if (ph === "active") this._set({ note: "Người kia mất kết nối…" }); break;
       case "peer_on": if (ph === "active") this._set({ note: "" }); break;
-      default: break; // pong / resume / ice (không dùng trickle)
+      case "resume":
+        if (ph === "active") this._set({ note: "" });
+        break;
+      case "pong":
+        clearTimeout(this._t.pong);
+        this._t.pong = null;
+        break;
+      case "renegotiate":
+        if (ph === "active" && this.role === "caller") this._renegotiate();
+        break;
+      default: break; // ice (không dùng trickle)
     }
   }
 
@@ -287,6 +324,28 @@ export class CallEngine {
     }
   }
 
+  async _renegotiate() {
+    const pc = this.pc;
+    const gen = this.gen;
+    if (!pc || this._renegotiating || this.role !== "caller" || this.state.phase !== "active") return;
+    this._renegotiating = true;
+    this._set({ note: "Đang khôi phục kết nối…" });
+    try {
+      const offer = await pc.createOffer({ iceRestart: true });
+      if (gen !== this.gen || pc !== this.pc) return;
+      await pc.setLocalDescription({ type: "offer", sdp: tuneSdp(offer.sdp, this.audioCfg) });
+      await waitIce(pc, ICE_WAIT_MS);
+      if (gen !== this.gen || pc !== this.pc) return;
+      if (!this._send({ t: "sdp", d: { type: "offer", sdp: pc.localDescription.sdp } })) {
+        throw new Error("Signaling disconnected");
+      }
+    } catch {
+      if (gen === this.gen) this._set({ note: "Đang khôi phục kết nối…" });
+    } finally {
+      this._renegotiating = false;
+    }
+  }
+
   // ── âm thanh ─────────────────────────────────────────────────────────────
   async _beginMedia() {
     const gen = this.gen;
@@ -299,6 +358,8 @@ export class CallEngine {
       });
       if (gen !== this.gen) { stream.getTracks().forEach((t) => t.stop()); return; }
       this.stream = stream;
+      await this.d.foregroundCallService?.start?.();
+      if (gen !== this.gen) return;
       if (this.state.muted) stream.getAudioTracks?.().forEach((t) => { t.enabled = false; });
       this.audioCfg = cfg.audio;
       const pc = new this.rtc.RTCPeerConnection({ iceServers: cfg.ice, ...(cfg.pc || {}) });
@@ -404,8 +465,10 @@ export class CallEngine {
     try { this.stream?.getTracks().forEach((t) => t.stop()); } catch { /* bỏ qua */ }
     try { this.pc?.close(); } catch { /* bỏ qua */ }
     try { this.incall?.stop?.(); } catch { /* bỏ qua */ }
+    try { this.d.foregroundCallService?.stop?.(); } catch { /* bỏ qua */ }
     this.stream = null;
     this.pc = null;
+    this._renegotiating = false;
     this.offer = null;
     this.role = null;
     this._cfgP = null;

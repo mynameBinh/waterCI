@@ -7,9 +7,13 @@
 // =============================================================================
 import * as Haptics from "expo-haptics";
 import Constants from "expo-constants";
+import { requireOptionalNativeModule } from "expo";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AppState } from "react-native";
+import { AppState, Platform } from "react-native";
 import { CallEngine, IDLE } from "./callEngine";
+
+const foregroundCallService =
+  Platform.OS === "android" ? requireOptionalNativeModule("CallForegroundService") : null;
 
 const loadNativeCallDeps = () => {
   const expoGo =
@@ -45,6 +49,7 @@ export default function useCoupleCall({ token, apiBase, enabled }) {
       getToken: () => tokenRef.current,
       rtc: nativeDeps.rtc,
       incall: nativeDeps.incall,
+      foregroundCallService,
       haptics: () => Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning),
       keepWs: () => AppState.currentState === "active",
       onChange: (s) => { if (mounted.current) setUi(s); },
@@ -72,7 +77,10 @@ export default function useCoupleCall({ token, apiBase, enabled }) {
     const sync = () => eng.setWanted(AppState.currentState === "active" || eng.state.phase !== "idle");
     sync();
     const sub = AppState.addEventListener("change", (st) => {
-      if (st === "active") eng.retries = 0;
+      if (st === "active") {
+        eng.retries = 0;
+        eng.onAppForeground();
+      }
       sync();
     });
     return () => {

@@ -334,7 +334,7 @@ export const CoupleSheetBody = ({ colors, couple, avatars = {} }) => {
   const badges = { diary: couple.needsAttention, memories: couple.memoriesAttention };
   const answer = async (text) => {
     const ok = await couple.sendAnswer(text);
-    if (ok) diary.reload();
+    if (ok) await diary.reload();
     return ok;
   };
   return (
@@ -352,7 +352,7 @@ export const CoupleSheetBody = ({ colors, couple, avatars = {} }) => {
         {tab === "diary" && (
           <DiaryTab colors={colors} diary={diary} avatars={avatars} partnerName={c.partner_username} partnerAccent={c.partner_theme?.accent}
             refreshControl={refreshControl}
-            todayInfo={{ question: c.question, my_answer: c.my_answer, partner_answer: c.partner_answer }} onAnswer={answer} answerErr={couple.err} />
+            todayInfo={{ question: c.question, my_answer: c.my_answer, partner_answer: c.partner_answer }} onAnswer={answer} answerBusy={couple.busy} answerErr={couple.err} />
         )}
         {tab === "memories" && (
           <MemoriesTab colors={colors} couple={couple} together={together} weekly={weekly} avatars={avatars} partnerName={c.partner_username}

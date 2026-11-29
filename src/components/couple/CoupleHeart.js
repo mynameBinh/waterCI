@@ -95,16 +95,15 @@ const BABY_CYCLE = [
 ];
 const KIND_BY_KEY = Object.fromEntries(BABY_KINDS.map((k) => [k.key, k]));
 // Đàn cá con theo CHUỖI: số cá = streak (tồn tại suốt, qua ngày mới cũng không mất). Cá mới nhất ở lớp trước (to, rõ);
-// khi lớp trước đầy thì cá cũ hơn lùi dần ra lớp sau: nhỏ hơn, mờ hơn, bơi cao hơn (xa hơn) -> có chiều sâu mà vẫn đủ số lượng.
-//   size/alpha: cỡ + độ đậm; rows: số hàng chỗ xuất hiện; step: bước ngang; y0/dy: chỗ xuất hiện; down: nhấc đáy vùng bơi lên bấy nhiêu px (xa hơn = nông hơn)
-//   lite: lớp xa dùng hoạt ảnh nhẹ (ít chặng bơi, không nhún) để đỡ tốn máy khi chuỗi dài
+// khi lớp trước đầy thì cá cũ hơn lùi dần ra lớp sau: nhỏ hơn, phủ đen hơn, bơi cao hơn (xa hơn) -> có chiều sâu mà vẫn đủ số lượng.
+//   size/shade/alpha: cỡ, mức phủ đen và opacity; rows: số hàng chỗ xuất hiện; step: bước ngang; y0/dy: chỗ xuất hiện; down: nhấc đáy vùng bơi lên bấy nhiêu px (xa hơn = nông hơn)
+//   lite: lớp xa ít chặng bơi, không nhún; motion: hệ số giới hạn quãng bơi
 const MAX_BABIES = 120; // số cá con tối đa thật sự vẽ (chuỗi dài hơn thì vẽ 60 con mới nhất) — tăng được nhưng sẽ nặng máy hơn
-const BABY_FRONT_DETAIL_OP = 0.86; // riêng LỚP ĐẦU (7 con): độ đậm ảnh gốc phủ lên cá đã nhuộm -> chi tiết mắt/viền/vảy rõ nét, cá bớt "phẳng" và mờ. Chuẩn chung là BABY_DETAIL_OP (0.4); tăng thì rõ hơn nhưng ngả xanh hơn (ảnh gốc màu xanh)
 const BABY_TIERS = [
-  { size: BABY, alpha: 1, cap: 7, rows: 2, step: BABY_STEP, y0: LINE_Y + 12, dy: 28, minY: BABY_MIN_Y, down: 0, lite: false },
-  { size: 20, alpha: 0.62, cap: 12, rows: 2, step: 24, y0: LINE_Y + 6, dy: 20, minY: BABY_MIN_Y, down: 4, lite: false },
-  { size: 15, alpha: 0.4, cap: 25, rows: 3, step: 18, y0: LINE_Y, dy: 11, minY: BABY_MIN_Y + 2, down: 8, lite: true },
-  { size: 11, alpha: 0.26, cap: Infinity, rows: 4, step: 14, y0: LINE_Y - 2, dy: 7, minY: BABY_MIN_Y + 4, down: 12, lite: true },
+  { size: BABY, shade: 0, alpha: 1, motion: 1, cap: 7, rows: 2, step: BABY_STEP, y0: LINE_Y + 12, dy: 28, minY: BABY_MIN_Y, down: 0, lite: false },
+  { size: 19, shade: 0.2, alpha: 0.84, motion: 0.85, cap: 12, rows: 2, step: 24, y0: LINE_Y + 6, dy: 20, minY: BABY_MIN_Y, down: 4, lite: true },
+  { size: 14, shade: 0.4, alpha: 0.72, motion: 0.7, cap: 25, rows: 3, step: 18, y0: LINE_Y, dy: 11, minY: BABY_MIN_Y + 2, down: 8, lite: true },
+  { size: 10, shade: 0.6, alpha: 0.6, motion: 0.55, cap: Infinity, rows: 4, step: 14, y0: LINE_Y - 2, dy: 7, minY: BABY_MIN_Y + 4, down: 12, lite: true },
 ];
 const centerOut = (n) => {
   const mid = (n - 1) / 2;
@@ -281,7 +280,7 @@ const KissHeart = memo(function KissHeart({ x, y, dx, dy, size, dur, delay, colo
 
 // Cá con: bắn ra từ chỗ hai cá vừa hôn tới vị trí của mình (spring), rồi BƠI LUNG TUNG tự do trong vùng giữa (bounds):
 // mỗi con tự chọn các điểm đến ngẫu nhiên, tốc độ riêng, nghỉ ngắn giữa các chặng, quay đầu theo hướng bơi. children = ảnh cá (hoặc chip "+N" thì wander = false)
-const Baby = memo(function Baby({ x, y, size, fromX, fromY, delay, phase, wander, minX, maxX, minY, maxY, instant, alpha = 1, lite = false, floor = false, crawl = 1, facesLeft = FACES_LEFT, children }) {
+const Baby = memo(function Baby({ x, y, size, fromX, fromY, delay, phase, wander, minX, maxX, minY, maxY, instant, alpha = 1, lite = false, motion = 1, floor = false, crawl = 1, facesLeft = FACES_LEFT, children }) {
   const appear = useRef(new Animated.Value(instant ? 1 : 0)).current; // instant: đã xem hoạt ảnh rồi -> hiện sẵn tại chỗ, không bắn ra lại
   const bob = useRef(new Animated.Value(phase)).current;
   const px = useRef(new Animated.Value(0)).current; // dịch ngang so với vị trí xếp ban đầu
@@ -296,9 +295,11 @@ const Baby = memo(function Baby({ x, y, size, fromX, fromY, delay, phase, wander
     const N = lite ? 4 : 10; // nhiều chặng hơn -> đường bơi ít lặp lại (cá lớp xa chỉ cần ít chặng)
     for (let k = 0; k < N; k += 1) {
       const last = k === N - 1;
-      const tx = last ? x : rnd(minX, Math.max(minX, maxX));
+      const tx = last ? x : x + (rnd(minX, Math.max(minX, maxX)) - x) * motion;
       // sinh vật đáy (rùa, cá ngựa, sao biển): chỉ bò ngang sát nền, nhấp nhô tối đa ~2.5px; còn lại bơi lung tung cả vùng
-      const ty = floor ? y - (last ? 0 : rnd(0, 2.5)) : last ? y : rnd(minY, Math.max(minY, maxY));
+      const ty = floor
+        ? y - (last ? 0 : rnd(0, 2.5) * motion)
+        : last ? y : y + (rnd(minY, Math.max(minY, maxY)) - y) * motion;
       const dist = Math.hypot(tx - cx, ty - cy);
       const speed = (floor ? rnd(12, 24) : Math.random() < 0.25 ? rnd(48, 75) : rnd(24, 40)) * crawl; // px/giây; cá bơi thỉnh thoảng phóng vọt, sinh vật đáy bò chậm
       out.push({ dx: tx - x, dy: ty - y, dur: Math.max(900, Math.min(floor ? 9000 : 4500, (dist / speed) * 1000)), right: tx >= cx, rest: floor ? rnd(300, 1400) : rnd(0, 300) });
@@ -306,7 +307,7 @@ const Baby = memo(function Baby({ x, y, size, fromX, fromY, delay, phase, wander
       cy = ty;
     }
     return out;
-  }, [wander, lite, floor, crawl, x, y, minX, maxX, minY, maxY]);
+  }, [wander, lite, motion, floor, crawl, x, y, minX, maxX, minY, maxY]);
   useEffect(() => {
     const swim = legs.length
       ? Animated.loop(Animated.sequence(legs.flatMap((l) => [
@@ -448,7 +449,7 @@ const mixColor = (a, b, t) => {
   return `#${A.map((v, k) => Math.round(v + (B[k] - v) * t).toString(16).padStart(2, "0")).join("")}`;
 };
 // Cá con từ ảnh sinh vật biển (ảnh gốc chỉ có màu xanh): nhuộm bằng tintColor theo màu đã tính, rồi phủ ảnh gốc mờ để giữ chi tiết.
-const SeaKid = memo(function SeaKid({ i, kind, shapeKey, accentA, accentB, size = BABY, seedKey = "", detailOp = BABY_DETAIL_OP }) {
+const SeaKid = memo(function SeaKid({ i, kind, shapeKey, accentA, accentB, size = BABY, seedKey = "", detailOp = BABY_DETAIL_OP, shade = 0 }) {
   const { accents } = useTheme();
   const tint = useMemo(() => {
     const colorOf = (key) => {
@@ -477,6 +478,7 @@ const SeaKid = memo(function SeaKid({ i, kind, shapeKey, accentA, accentB, size 
     <View style={{ width: size, height: size }}>
       {tint ? <Image source={kind.src} resizeMode="contain" fadeDuration={0} accessibilityIgnoresInvertColors style={[fill, { tintColor: tint }]} /> : null}
       <Image source={kind.src} resizeMode="contain" fadeDuration={0} accessibilityIgnoresInvertColors style={[fill, { opacity: tint ? detailOp : 1 }]} />
+      {shade > 0 ? <Image source={kind.src} resizeMode="contain" fadeDuration={0} accessibilityIgnoresInvertColors style={[fill, { tintColor: "#000000", opacity: shade }]} /> : null}
     </View>
   );
 });
@@ -853,7 +855,9 @@ const CoupleHeart = memo(function CoupleHeart({
         i,
         ti,
         size: t.size,
+        shade: t.shade,
         alpha: t.alpha,
+        motion: t.motion,
         lite: t.lite,
         x: w / 2 + (col - (t.perRow - 1) / 2) * t.step - t.size / 2,
         y: kind.floor ? floorY : t.y0 - ((t.rows - 1) * t.dy) / 2 + row * t.dy, // chỗ xuất hiện ban đầu: dưới mặt nước (sinh vật đáy: ngay trên nền)
@@ -929,11 +933,11 @@ const CoupleHeart = memo(function CoupleHeart({
               const newborn = showFlame && celebrate && b.i === Math.floor(streak) - 1;
               if (newborn && !babyOn) return null;
               return (
-                <Baby key={b.i} x={b.x} y={b.y} size={b.size} alpha={b.alpha} lite={b.lite}
+                <Baby key={b.i} x={b.x} y={b.y} size={b.size} alpha={b.alpha} lite={b.lite} motion={b.motion}
                   fromX={w / 2 - b.size / 2 - b.x} fromY={WHALE_TOP + 40 - b.y} delay={0} phase={(b.i % 2) * 0.5} instant={!newborn}
                   wander floor={b.kind.floor} crawl={b.kind.crawl} facesLeft={b.kind.facesLeft}
                   minX={BABY_SWIM_X} maxX={w - BABY_SWIM_X - b.size} minY={b.minY} maxY={b.maxY}>
-                  <SeaKid i={b.i} kind={b.kind} size={b.size} seedKey={partnerName || ""} detailOp={b.ti === 0 ? BABY_FRONT_DETAIL_OP : BABY_DETAIL_OP}
+                  <SeaKid i={b.i} kind={b.kind} size={b.size} seedKey={partnerName || ""} detailOp={BABY_DETAIL_OP} shade={b.shade}
                     shapeKey={b.i % 2 ? partnerThemeKey : aiThemeKey} accentA={accentKey} accentB={partnerAccent} />
                 </Baby>
               );

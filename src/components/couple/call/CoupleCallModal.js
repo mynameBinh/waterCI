@@ -9,8 +9,8 @@
 // Đặt tại: src/components/couple/call/CoupleCallModal.js
 // =============================================================================
 import { Ionicons } from "@expo/vector-icons";
-import { memo, useEffect, useRef, useState } from "react";
-import { Animated, Easing, Modal, Pressable, StyleSheet, Text, View } from "react-native";
+import { memo, useEffect, useState } from "react";
+import { Animated, AppState, Easing, Modal, Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Avatar } from "../../Avatar";
 
@@ -34,26 +34,32 @@ const fmt = (s) => {
   return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${String(m).padStart(2, "0")}:${ss}`;
 };
 
-// Đếm giây kể từ startedAt, chỉ chạy timer khi running (đang trong cuộc gọi).
-function useElapsed(startedAt, running) {
+function useAppActive() {
+  const [active, setActive] = useState(AppState.currentState === "active");
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (state) => setActive(state === "active"));
+    return () => sub.remove();
+  }, []);
+  return active;
+}
+
+// Đồng hồ tính theo startedAt, không giữ interval chạy khi app xuống nền.
+function useElapsed(startedAt, running, appActive) {
   const [sec, setSec] = useState(0);
   useEffect(() => {
-    if (!running || !startedAt) {
-      setSec(0);
-      return undefined;
-    }
+    if (!running || !startedAt || !appActive) return undefined;
     const tick = () => setSec(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
     tick();
     const id = setInterval(tick, 1000);
     return () => clearInterval(id);
-  }, [running, startedAt]);
+  }, [running, startedAt, appActive]);
   return sec;
 }
 
 // Hai vòng sóng toả ra từ avatar, lệch nhau nửa chu kỳ. Native driver, dừng hẳn khi pulsing=false.
 function usePulse(pulsing) {
-  const a = useRef(new Animated.Value(0)).current;
-  const b = useRef(new Animated.Value(0)).current;
+  const [a] = useState(() => new Animated.Value(0));
+  const [b] = useState(() => new Animated.Value(0));
   useEffect(() => {
     if (!pulsing) {
       a.setValue(0);
@@ -99,12 +105,13 @@ const Ring = ({ v, color }) => (
 const CoupleCallModal = memo(function CoupleCallModal({ ui, colors, partnerName, avatarSource, avatarUri, onAccept, onHangup, onToggleMute, onToggleSpeaker }) {
   const insets = useSafeAreaInsets();
   const [pv, setPv] = useState(null); // trạng thái xem thử (chỉ dev)
+  const appActive = useAppActive();
 
   const real = ui.phase !== "idle";
   const cur = (DEV_PREVIEW && pv) || (real ? ui : null);
   const phase = cur?.phase || "idle";
-  const sec = useElapsed(cur?.startedAt, phase === "active");
-  const [ringA, ringB] = usePulse(phase === "ringing" || phase === "calling" || phase === "connecting");
+  const sec = useElapsed(cur?.startedAt, phase === "active", appActive);
+  const [ringA, ringB] = usePulse(appActive && (phase === "ringing" || phase === "calling" || phase === "connecting"));
 
   const setPreviewPhase = (p) =>
     setPv((o) => ({ muted: false, speaker: false, partner: "", note: "", ...(o || {}), phase: p, startedAt: p === "active" ? Date.now() : 0 }));
