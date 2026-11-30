@@ -12,7 +12,6 @@ import {
   Animated,
   AppState,
   Linking,
-  Modal,
   PanResponder,
   Platform,
   StyleSheet,
@@ -24,6 +23,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import AIChatModal from "../components/AIChatModal";
+import EdgeSwipeModal, { EdgeSwipeDismiss } from "../components/EdgeSwipeModal";
 import { useInboxBubbles } from "../components/assistant/inbox/AssistantInbox";
 import { useAssistantSync } from "../components/assistant/hooks/useAssistantSync";
 import { useCouple } from "../components/couple/CoupleSheet";
@@ -1452,6 +1452,7 @@ export default function DashboardScreen({ token, onLogout }) {
   }, []);
   const coupleActive = activeTab === "couple";
   const openTheoDoi = useCallback(() => setActiveTab("theodoi"), []); // chạm cá người kia -> tab Theo dõi (không còn ở dock)
+  const closeTheoDoi = useCallback(() => setActiveTab("couple"), []);
   const profileTab = useMemo(
     () => (
     <ProfileTab
@@ -1599,6 +1600,9 @@ export default function DashboardScreen({ token, onLogout }) {
               containerStyle={profileContentStyle}
               active={activeTab === "theodoi"}
             />
+            {activeTab === "theodoi" && (
+              <EdgeSwipeDismiss onDismiss={closeTheoDoi} />
+            )}
           </Animated.View>
         )}
 
@@ -1666,7 +1670,7 @@ export default function DashboardScreen({ token, onLogout }) {
       />
 
       {/* ── MODAL CÀI ĐẶT NHẮC NHỞ (chuyển từ tab riêng sang đây) ── */}
-      <Modal
+      <EdgeSwipeModal
         visible={showNotificationsModal}
         animationType="slide"
         onRequestClose={() => setShowNotificationsModal(false)}
@@ -1724,7 +1728,7 @@ export default function DashboardScreen({ token, onLogout }) {
             onToggleNewTask={handleToggleNewTask}
           />
         </View>
-      </Modal>
+      </EdgeSwipeModal>
 
       {/* ── CUỘC GỌI CẶP ĐÔI ── (khi __DEV__: có chip "Xem thử" để xem giao diện không cần gọi thật) */}
       <CoupleCallModal
@@ -1831,7 +1835,12 @@ export default function DashboardScreen({ token, onLogout }) {
       </View>
 
       {/* ── STREAK RECOVERY MODAL ── */}
-      <Modal visible={showStreakRecovery} transparent animationType="fade">
+      <EdgeSwipeModal
+        visible={showStreakRecovery}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowStreakRecovery(false)}
+      >
         <View style={styles.modalWaterOverlay}>
           <View
             style={[styles.modalWaterCard, { backgroundColor: colors.card }]}
@@ -1885,7 +1894,7 @@ export default function DashboardScreen({ token, onLogout }) {
             </View>
           </View>
         </View>
-      </Modal>
+      </EdgeSwipeModal>
 
       {/* ── CAMERA OVERLAY ── */}
       {showMiniCam && (
@@ -2206,6 +2215,7 @@ const VolumeSheet = memo(function VolumeSheet({
           <Text style={[styles.cancelVolText, { color: colors.textMuted }]}>Huỷ, chụp lại</Text>
         </TouchableOpacity>
       </View>
+      <EdgeSwipeDismiss onDismiss={onCancel} />
     </View>
   );
 });

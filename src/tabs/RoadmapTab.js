@@ -2,7 +2,6 @@ import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -25,6 +24,7 @@ import Animated, {
 } from "react-native-reanimated";
 import Svg, { Path } from "react-native-svg";
 import { useTheme } from "../context/ThemeContext";
+import EdgeSwipeModal from "../components/EdgeSwipeModal";
 
 // ─── Hằng số bố cục ──────────────────────────────────────────────────────────
 const ROW = 118; // khoảng cách dọc giữa 2 mốc
@@ -229,7 +229,7 @@ const Drift = memo(function Drift({ style, amp = 6, dur = 4200, running }) {
 });
 
 // ─── Vòng sóng lan toả (chỉ chạy khi tab đang hiện) ──────────────────────────
-const PulseRing = memo(({ color, size, running }) => {
+const PulseRing = memo(function PulseRing({ color, size, running }) {
   const reduce = useReducedMotion();
   const p = useSharedValue(1); // 1 = đã tắt hẳn (opacity 0)
   useEffect(() => {
@@ -269,8 +269,7 @@ const PulseRing = memo(({ color, size, running }) => {
 });
 
 // ─── Thanh tiến độ: chạy đầy + vệt sáng quét qua sau khi đầy ────────────────
-const ProgressBar = memo(
-  ({
+const ProgressBar = memo(function ProgressBar({
     pct,
     trackColor,
     fillColor,
@@ -278,7 +277,7 @@ const ProgressBar = memo(
     delay = 0,
     shimmer = false,
     shimmerColor = "rgba(255,255,255,0.6)",
-  }) => {
+  }) {
     const reduce = useReducedMotion();
     const p = useSharedValue(0);
     const sh = useSharedValue(0);
@@ -348,8 +347,7 @@ const ProgressBar = memo(
         </Animated.View>
       </View>
     );
-  },
-);
+});
 
 // ─── Ngọn lửa trong thẻ: nảy ra rồi "thở" nhẹ ────────────────────────────────
 const HeroFlame = memo(function HeroFlame({ playKey, active, style }) {
@@ -858,7 +856,7 @@ const GiftModal = memo(function GiftModal({
   const unlocked = data?.type === "unlocked";
   const remain = data ? Math.max(data.streak - streak, 0) : 0;
   return (
-    <Modal
+    <EdgeSwipeModal
       visible={!!data}
       transparent
       animationType="fade"
@@ -959,7 +957,7 @@ const GiftModal = memo(function GiftModal({
           </Animated.View>
         </Animated.View>
       </View>
-    </Modal>
+    </EdgeSwipeModal>
   );
 });
 
@@ -1014,7 +1012,9 @@ const HeroDock = memo(function HeroDock({
     >
       <View style={styles.dockHeader}>
         <Text style={styles.title}>Bản đồ của em bé 🎀</Text>
-        <Text style={styles.subtitle}>Dành riêng cho "Em bé của Bình"</Text>
+        <Text style={styles.subtitle}>
+          Dành riêng cho &quot;Em bé của Bình&quot;
+        </Text>
       </View>
 
       {/* khung cắt: thẻ trượt xuống từ dưới mép tiêu đề */}

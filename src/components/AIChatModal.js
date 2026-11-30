@@ -29,7 +29,6 @@ import {
   Keyboard,
   KeyboardAvoidingView,
   Linking,
-  Modal,
   PanResponder,
   Platform,
   ScrollView,
@@ -47,6 +46,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { G, Path, Rect, Text as SvgText, SvgXml } from "react-native-svg";
 import { useAiAgent } from "../context/aiAgents";
 import { useTheme } from "../context/ThemeContext";
+import EdgeSwipeModal from "./EdgeSwipeModal";
 import CameraOverlay from "./CameraOverlay";
 import {
   copyText,
@@ -1108,7 +1108,7 @@ const DocModal = memo(function DocModal({ visible, onClose, title, body, colors,
   );
 
   return (
-    <Modal
+    <EdgeSwipeModal
       visible={visible}
       animationType="slide"
       onRequestClose={onClose}
@@ -1157,7 +1157,7 @@ const DocModal = memo(function DocModal({ visible, onClose, title, body, colors,
           <RichText content={body} colors={colors} fs={fs} />
         </ScrollView>
       </View>
-    </Modal>
+    </EdgeSwipeModal>
   );
 });
 
@@ -1606,7 +1606,7 @@ const ZoomModal = memo(function ZoomModal({
   const step = (f) => zoomAt(vp.w / 2, vp.h / 2, st.s * f);
 
   return (
-    <Modal
+    <EdgeSwipeModal
       visible={visible}
       animationType="fade"
       onRequestClose={onClose}
@@ -1723,7 +1723,7 @@ const ZoomModal = memo(function ZoomModal({
           </View>
         </View>
       </View>
-    </Modal>
+    </EdgeSwipeModal>
   );
 });
 

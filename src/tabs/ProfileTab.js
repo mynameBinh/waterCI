@@ -7,7 +7,6 @@ import {
   Easing,
   Image,
   KeyboardAvoidingView,
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -30,6 +29,7 @@ import {
 import { getAgentName } from "../context/aiAgents";
 import { getAiAvatar } from "../context/aiThemes";
 import { useTheme } from "../context/ThemeContext";
+import EdgeSwipeModal from "../components/EdgeSwipeModal";
 
 
 const THEME_OPTIONS = [
@@ -130,7 +130,7 @@ const PickerSheet = ({ visible, onClose, title, colors, children, tall = false }
   if (!mounted) return null;
 
   return (
-    <Modal
+    <EdgeSwipeModal
       transparent
       visible
       animationType="none"
@@ -201,7 +201,7 @@ const PickerSheet = ({ visible, onClose, title, colors, children, tall = false }
           )}
         </Animated.View>
       </KeyboardAvoidingView>
-    </Modal>
+    </EdgeSwipeModal>
   );
 };
 

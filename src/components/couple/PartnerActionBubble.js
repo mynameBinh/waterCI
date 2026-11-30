@@ -3,7 +3,7 @@
 //   • Hai nút dạng viên thuốc (icon + chữ nằm ngang): "Gọi" (xanh lá) cho mọi người; thêm "Theo dõi" khi canFollow.
 //   • Gọn: cao ~52px (bản cũ ~94px + nhãn dưới) nên không còn bị khung cha (overflow hidden) cắt mất.
 //   • Đuôi nhọn nằm đúng mép hộp, chỉ vào cá. Tự lật trên/dưới theo chỗ trống, kẹp trong mép khung.
-//   • Hiện bằng spring nhẹ, các nút nảy so le. Chạm ra ngoài để đóng. Không timer, không vòng lặp.
+//   • Hiện bằng spring nhẹ, các nút nảy so le. Chạm ra ngoài hoặc vuốt từ cạnh trái để đóng.
 // Props: anchor { cx, top, h } toạ độ con cá so với khung chứa; containerW; headShift (px, mặc định 0: nếu cần dời thêm đuôi nhọn về phía giữa khung); containerH (KHÔNG bắt buộc, nhưng nên truyền
 //   chiều cao khung chứa để bong bóng không bao giờ tràn ra ngoài); colors; canFollow; callDisabled; onCall; onFollow; onClose.
 // =============================================================================
@@ -11,6 +11,7 @@ import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { memo, useCallback, useEffect, useMemo, useRef } from "react";
 import { Animated, Easing, Pressable, StyleSheet, Text, View } from "react-native";
+import { EdgeSwipeDismiss } from "../EdgeSwipeModal";
 
 const BTN_H = 40;
 const PAD = 6;
@@ -50,6 +51,7 @@ const PartnerActionBubble = memo(function PartnerActionBubble({ anchor, containe
   const tailX = Math.max(RADIUS, Math.min(aimX - left, W - RADIUS));
   const boxTop = above ? 0 : PROTRUDE;
   const tailCenterY = above ? BOX_H : PROTRUDE; // tâm đuôi nằm đúng trên mép hộp
+  const tailClipTop = above ? BOX_H - 1 : -1; // khung cắt đuôi: ôm đúng hàng viền 1px sát mép hộp + phần nhô ra ngoài (dư 1px phía chóp để không bị cùn)
 
   const appear = useRef(new Animated.Value(0)).current;
   const itemAnim = useMemo(() => items.map(() => new Animated.Value(0)), [items.length]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -141,16 +143,22 @@ const PartnerActionBubble = memo(function PartnerActionBubble({ anchor, containe
           })}
         </View>
 
-        {/* đuôi nhọn: vẽ SAU hộp, tâm nằm đúng mép hộp nên che luôn đường viền chỗ nối -> liền khối */}
+        {/* đuôi nhọn: vẽ SAU hộp và CẮT bằng khung overflow hidden chỉ giữ phần nhô ra ngoài + đúng 1px đường viền (để che vạch viền chỗ nối).
+            Nửa hình thoi nằm trong hộp bị cắt bỏ -> không còn góc nhọn lòi lên đè vào nút. */}
         <View
           pointerEvents="none"
-          style={[
-            styles.tail,
-            { left: tailX - TAIL / 2, top: tailCenterY - TAIL / 2, backgroundColor: surface, borderColor: border },
-            above ? { borderRightWidth: 1, borderBottomWidth: 1 } : { borderLeftWidth: 1, borderTopWidth: 1 },
-          ]}
-        />
+          style={{ position: "absolute", left: tailX - TAIL, width: TAIL * 2, top: tailClipTop, height: PROTRUDE + 2, overflow: "hidden" }}
+        >
+          <View
+            style={[
+              styles.tail,
+              { left: TAIL / 2, top: tailCenterY - tailClipTop - TAIL / 2, backgroundColor: surface, borderColor: border },
+              above ? { borderRightWidth: 1, borderBottomWidth: 1 } : { borderLeftWidth: 1, borderTopWidth: 1 },
+            ]}
+          />
+        </View>
       </Animated.View>
+      <EdgeSwipeDismiss onDismiss={dismiss} />
     </View>
   );
 });

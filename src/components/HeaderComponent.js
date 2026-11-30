@@ -3,7 +3,6 @@ import MaskedView from "@react-native-masked-view/masked-view";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import {
   Dimensions,
-  Modal,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -20,6 +19,7 @@ import Animated, {
 } from "react-native-reanimated";
 import Svg, { Path } from "react-native-svg";
 import { useTheme } from "../context/ThemeContext";
+import EdgeSwipeModal from "./EdgeSwipeModal";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 const CARD_WIDTH = SCREEN_WIDTH - 32;
@@ -259,7 +259,7 @@ export default function HeaderComponent({
       </View>
 
       {/* ─── Calendar Modal ─── */}
-      <Modal
+      <EdgeSwipeModal
         visible={isCalendarVisible}
         transparent
         animationType="fade"
@@ -336,7 +336,7 @@ export default function HeaderComponent({
             </View>
           </View>
         </View>
-      </Modal>
+      </EdgeSwipeModal>
     </View>
   );
 }

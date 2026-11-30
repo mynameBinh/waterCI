@@ -10,9 +10,10 @@
 // =============================================================================
 import { Ionicons } from "@expo/vector-icons";
 import { memo, useEffect, useState } from "react";
-import { Animated, AppState, Easing, Modal, Pressable, StyleSheet, Text, View } from "react-native";
+import { Animated, AppState, Easing, Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Avatar } from "../../Avatar";
+import EdgeSwipeModal from "../../EdgeSwipeModal";
 
 const DEV_PREVIEW = __DEV__;
 const RED = "#ff453a";
@@ -141,7 +142,7 @@ const CoupleCallModal = memo(function CoupleCallModal({ ui, colors, partnerName,
   return (
     <>
       {chip}
-      <Modal visible animationType="fade" statusBarTranslucent onRequestClose={hangup}>
+      <EdgeSwipeModal visible animationType="fade" statusBarTranslucent onRequestClose={hangup}>
         <View style={[styles.root, { backgroundColor: colors.background, paddingTop: insets.top + 12, paddingBottom: Math.max(insets.bottom, 16) + 24 }]}>
           {DEV_PREVIEW && pv && (
             <View style={styles.devBar}>
@@ -202,7 +203,7 @@ const CoupleCallModal = memo(function CoupleCallModal({ ui, colors, partnerName,
             <View style={styles.controls} />
           )}
         </View>
-      </Modal>
+      </EdgeSwipeModal>
     </>
   );
 });

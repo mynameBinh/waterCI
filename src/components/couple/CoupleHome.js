@@ -12,7 +12,6 @@ import {
   Animated,
   Easing,
   KeyboardAvoidingView,
-  Modal,
   PanResponder,
   Platform,
   Pressable,
@@ -24,6 +23,7 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import EdgeSwipeModal from "../EdgeSwipeModal";
 import { Avatar } from "../Avatar";
 import { useTheme } from "../../context/ThemeContext";
 import { DiaryTab, useDiary } from "./CoupleDiary";
@@ -77,7 +77,7 @@ const BottomSheet = ({ visible, onClose, title, colors, children, flushBottom = 
   if (!mounted) return null;
   const dragFade = drag.interpolate({ inputRange: [0, height * 0.6], outputRange: [1, 0.3], extrapolate: "clamp" });
   return (
-    <Modal transparent visible animationType="none" statusBarTranslucent onRequestClose={onClose}>
+    <EdgeSwipeModal transparent visible animationType="none" statusBarTranslucent onRequestClose={onClose}>
       <KeyboardAvoidingView style={styles.sheetRoot} behavior={Platform.OS === "ios" ? "padding" : "height"}>
         <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: "rgba(0,0,0,0.45)", opacity: Animated.multiply(anim, dragFade) }]}>
           <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityRole="button" accessibilityLabel="Đóng" />
@@ -106,7 +106,7 @@ const BottomSheet = ({ visible, onClose, title, colors, children, flushBottom = 
           <View style={styles.sheetBody}>{children}</View>
         </Animated.View>
       </KeyboardAvoidingView>
-    </Modal>
+    </EdgeSwipeModal>
   );
 };
 

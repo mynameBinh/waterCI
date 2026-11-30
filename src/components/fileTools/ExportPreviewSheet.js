@@ -2,9 +2,10 @@
 import { Ionicons } from "@expo/vector-icons";
 import { memo, useEffect, useState } from "react";
 import {
-  KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View,
+  KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import EdgeSwipeModal from "../EdgeSwipeModal";
 import { estimate, FORMATS, GOOGLE_LABEL, THEMES } from "./exportMeta";
 
 const LOCAL_FORMATS = ["docx", "pdf", "xlsx", "pptx"];
@@ -57,7 +58,14 @@ const ExportPreviewSheet = memo(function ExportPreviewSheet({
   const canGo = !!cleanName && !busy && (!isGoogle || googleConnected);
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
+    <EdgeSwipeModal
+      visible={visible}
+      transparent
+      animationType="slide"
+      onRequestClose={onClose}
+      dismissOnEdgeSwipe={!busy}
+      statusBarTranslucent
+    >
       <Pressable style={s.backdrop} onPress={busy ? undefined : onClose} accessibilityLabel="Đóng" />
       <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={s.kav} pointerEvents="box-none">
         <View style={[s.sheet, { backgroundColor: colors.background, paddingBottom: Math.max(insets.bottom, 12) + 8 }]}>
@@ -170,7 +178,7 @@ const ExportPreviewSheet = memo(function ExportPreviewSheet({
           </TouchableOpacity>
         </View>
       </KeyboardAvoidingView>
-    </Modal>
+    </EdgeSwipeModal>
   );
 });
 

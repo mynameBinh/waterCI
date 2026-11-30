@@ -4,7 +4,6 @@ import {
   Keyboard,
   KeyboardAvoidingView,
   Linking,
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -16,6 +15,7 @@ import {
   View,
 } from 'react-native';
 import { useTheme } from '../context/ThemeContext';
+import EdgeSwipeModal from '../components/EdgeSwipeModal';
 
 const IS_IOS = Platform.OS === 'ios';
 
@@ -209,7 +209,7 @@ const NotificationsTab = memo(function NotificationsTab({
       </View>
 
       {/* ─── Modal: Chọn âm thanh ─── */}
-      <Modal visible={showSoundModal} transparent animationType="fade" onRequestClose={closeSound}>
+      <EdgeSwipeModal visible={showSoundModal} transparent animationType="fade" onRequestClose={closeSound}>
         <View style={styles.modalOverlay}>
           {/* bấm ra ngoài để đóng */}
           <Pressable style={StyleSheet.absoluteFill} onPress={closeSound} />
@@ -251,10 +251,10 @@ const NotificationsTab = memo(function NotificationsTab({
             </TouchableOpacity>
           </View>
         </View>
-      </Modal>
+      </EdgeSwipeModal>
 
       {/* ─── Modal: Thêm giờ tùy chỉnh ─── */}
-      <Modal visible={showCustomTimeModal} transparent animationType="fade" onRequestClose={closeCustomTime}>
+      <EdgeSwipeModal visible={showCustomTimeModal} transparent animationType="fade" onRequestClose={closeCustomTime}>
         {/* KeyboardAvoidingView: bàn phím iOS không che ô nhập / nút Lưu */}
         <KeyboardAvoidingView style={styles.modalOverlay} behavior={IS_IOS ? 'padding' : undefined}>
           {/* bấm ra ngoài: ẩn bàn phím */}
@@ -307,7 +307,7 @@ const NotificationsTab = memo(function NotificationsTab({
             </View>
           </View>
         </KeyboardAvoidingView>
-      </Modal>
+      </EdgeSwipeModal>
     </ScrollView>
   );
 });

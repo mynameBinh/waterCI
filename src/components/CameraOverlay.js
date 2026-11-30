@@ -10,6 +10,7 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+import { EdgeSwipeDismiss } from "./EdgeSwipeModal";
 
 // ── Khung camera check-in dùng chung ─────────────────────────────────────────
 //  • DashboardScreen: dùng như cũ (không truyền `large`) -> giao diện y hệt trước đây.
@@ -194,6 +195,7 @@ const CameraOverlay = memo(function CameraOverlay({
           </TouchableOpacity>
         </View>
       </Animated.View>
+      <EdgeSwipeDismiss onDismiss={onClose} />
     </Animated.View>
   );
 });

@@ -5,7 +5,6 @@ import {
     ActivityIndicator,
     Alert,
     KeyboardAvoidingView,
-    Modal,
     Platform,
     Pressable,
     ScrollView,
@@ -25,6 +24,7 @@ import Animated, {
 } from "react-native-reanimated";
 import Svg, { Path } from "react-native-svg";
 import { useTheme } from "../context/ThemeContext";
+import EdgeSwipeModal from "../components/EdgeSwipeModal";
 
 // Màu chủ đạo lấy từ ThemeContext (colors.primary...) nên đổi theo theme màu người dùng chọn.
 // Thẻ pastel xoay vòng: thẻ 1 theo màu chủ đạo, 2 thẻ còn lại giữ cam / vàng.
@@ -70,8 +70,14 @@ const STRIPE_SHIFT = 34; // độ nghiêng của sọc (px)
 
 // Fill chạy từ trái sang phải bằng translateX (không animate prop SVG -> ổn định trên Fabric).
 // color="#000" + stripes=false khi dùng làm mask cho chữ trắng.
-const FillShape = memo(
-  ({ width, progress, phase, color, stripes = true, opacity = 1 }) => {
+const FillShape = memo(function FillShape({
+  width,
+  progress,
+  phase,
+  color,
+  stripes = true,
+  opacity = 1,
+}) {
     const stripePath = useMemo(() => {
       if (!stripes) return "";
       const svgW = width + STRIPE_P + STRIPE_SHIFT;
@@ -115,12 +121,10 @@ const FillShape = memo(
         {stripes && <View style={styles.fillEdge} />}
       </Animated.View>
     );
-  },
-);
+});
 
 // Nội dung thẻ (vẽ 2 lần: chữ tối ở nền, chữ trắng bị mask theo phần đã fill)
-const ProgressContent = memo(
-  ({
+const ProgressContent = memo(function ProgressContent({
     white,
     title,
     done,
@@ -130,7 +134,7 @@ const ProgressContent = memo(
     textColor,
     mutedColor,
     primary,
-  }) => {
+  }) {
     const main = white ? "#ffffff" : textColor;
     const muted = white ? "rgba(255,255,255,0.8)" : mutedColor;
     return (
@@ -163,11 +167,9 @@ const ProgressContent = memo(
         </View>
       </View>
     );
-  },
-);
+});
 
-const ProgressCard = memo(
-  ({
+const ProgressCard = memo(function ProgressCard({
     title,
     done,
     target,
@@ -178,7 +180,7 @@ const ProgressCard = memo(
     cardColor,
     shadowColor,
     primary,
-  }) => {
+  }) {
     const [width, setWidth] = useState(0);
     const progress = useSharedValue(0);
     const phase = useSharedValue(0);
@@ -248,12 +250,18 @@ const ProgressCard = memo(
         )}
       </View>
     );
-  },
-);
+});
 
 // ─── Một dòng trên timeline: [giờ] [đường + chấm] [thẻ] ───
-const TimelineRow = memo(
-  ({ time, done, isFirst, isLast, delay, lineColor, children }) => {
+const TimelineRow = memo(function TimelineRow({
+  time,
+  done,
+  isFirst,
+  isLast,
+  delay,
+  lineColor,
+  children,
+}) {
     const { colors } = useTheme();
     return (
       <Animated.View
@@ -294,14 +302,13 @@ const TimelineRow = memo(
         <View style={styles.tlContent}>{children}</View>
       </Animated.View>
     );
-  },
-);
+});
 
 // ─── Chip chọn mục tiêu (khi có nhiều mục tiêu cùng lúc) ───
 const isTaskDone = (t) =>
   (t.done_today ?? 0) >= Math.max(t.target_per_day ?? 1, 1);
 
-const TaskChip = memo(({ t, selected, onPress, colors }) => {
+const TaskChip = memo(function TaskChip({ t, selected, onPress, colors }) {
   const d = t.done_today ?? 0;
   const tg = Math.max(t.target_per_day ?? 1, 1);
   const finished = d >= tg;
@@ -357,7 +364,7 @@ const TaskChip = memo(({ t, selected, onPress, colors }) => {
 });
 
 // ─── Pill "x/y mục tiêu": vừa hiện tiến độ, vừa là nút mở form thêm mục tiêu ───
-const TasksPill = memo(({ done, total, onPress }) => {
+const TasksPill = memo(function TasksPill({ done, total, onPress }) {
   const { colors } = useTheme();
   const tappable = !!onPress;
   return (
@@ -392,7 +399,7 @@ const TasksPill = memo(({ done, total, onPress }) => {
 });
 
 // ─── Nút "+" lớn ở giữa khi chưa có mục tiêu nào (có vòng sóng lan toả) ───
-const EmptyAddButton = memo(({ onPress }) => {
+const EmptyAddButton = memo(function EmptyAddButton({ onPress }) {
   const { colors } = useTheme();
   const ring = useSharedValue(0);
   useEffect(() => {
@@ -433,7 +440,7 @@ const EmptyAddButton = memo(({ onPress }) => {
 });
 
 // ─── Dòng mô tả + (Xoá nếu là mục tiêu tự thêm | nhãn "Được giao" nếu do admin giao) ───
-const TaskMetaRow = memo(({ task, onDeleteTask }) => {
+const TaskMetaRow = memo(function TaskMetaRow({ task, onDeleteTask }) {
   const { colors } = useTheme();
   const [deleting, setDeleting] = useState(false);
   const canDelete = !!task.is_mine && !!onDeleteTask;
@@ -528,17 +535,19 @@ function AddTaskModal({ visible, onClose, onSubmit }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  // Mỗi lần mở form -> xoá dữ liệu cũ
-  useEffect(() => {
-    if (visible) {
-      setTitle("");
-      setDesc("");
-      setTarget(1);
-      setRepeat("daily");
-      setBusy(false);
-      setError("");
-    }
-  }, [visible]);
+  const resetForm = () => {
+    setTitle("");
+    setDesc("");
+    setTarget(1);
+    setRepeat("daily");
+    setBusy(false);
+    setError("");
+  };
+
+  const close = () => {
+    resetForm();
+    onClose?.();
+  };
 
   const canSubmit = title.trim().length > 0 && desc.trim().length > 0 && !busy;
   const inputBg = "rgba(148,163,184,0.12)";
@@ -554,7 +563,7 @@ function AddTaskModal({ visible, onClose, onSubmit }) {
         target_per_day: target,
         repeat,
       });
-      onClose?.();
+      close();
     } catch (e) {
       setError(e?.message || "Không thêm được mục tiêu, thử lại nhé.");
       setBusy(false);
@@ -562,17 +571,17 @@ function AddTaskModal({ visible, onClose, onSubmit }) {
   };
 
   return (
-    <Modal
+    <EdgeSwipeModal
       visible={visible}
       transparent
       animationType="slide"
-      onRequestClose={onClose}
+      onRequestClose={close}
     >
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
-        <Pressable style={styles.sheetBackdrop} onPress={onClose} />
+        <Pressable style={styles.sheetBackdrop} onPress={close} />
         <View style={[styles.sheet, { backgroundColor: colors.card }]}>
           <View
             style={[styles.sheetGrabber, { backgroundColor: colors.border ?? "rgba(148,163,184,0.4)" }]}
@@ -688,7 +697,7 @@ function AddTaskModal({ visible, onClose, onSubmit }) {
           </Pressable>
         </View>
       </KeyboardAvoidingView>
-    </Modal>
+    </EdgeSwipeModal>
   );
 }
 

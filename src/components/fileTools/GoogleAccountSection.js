@@ -2,7 +2,8 @@
 // Đặt <GoogleAccountSection colors={colors} ctx={ctx} /> vào ChatPlusSheet hoặc màn Cài đặt; hoặc dùng GoogleAccountSheet (Modal).
 import { Ionicons } from "@expo/vector-icons";
 import { memo, useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Alert, AppState, Modal, Pressable, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { ActivityIndicator, Alert, AppState, Pressable, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import EdgeSwipeModal from "../EdgeSwipeModal";
 import { googleConnect, googleDisconnect, googleStatus } from "./exportApi";
 
 export const GoogleAccountSection = memo(function GoogleAccountSection({ colors, ctx, onChange }) {
@@ -96,7 +97,7 @@ export const GoogleAccountSection = memo(function GoogleAccountSection({ colors,
 
 export const GoogleAccountSheet = memo(function GoogleAccountSheet({ visible, onClose, colors, ctx }) {
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
+    <EdgeSwipeModal visible={visible} transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
       <Pressable style={s.backdrop} onPress={onClose}>
         <Pressable style={[s.sheet, { backgroundColor: colors.background }]} onPress={() => {}}>
           <GoogleAccountSection colors={colors} ctx={ctx} />
@@ -105,7 +106,7 @@ export const GoogleAccountSheet = memo(function GoogleAccountSheet({ visible, on
           </TouchableOpacity>
         </Pressable>
       </Pressable>
-    </Modal>
+    </EdgeSwipeModal>
   );
 });
 

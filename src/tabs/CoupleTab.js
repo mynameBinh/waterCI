@@ -12,7 +12,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, Image, Platform, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Skeleton } from "../components/couple/CoupleDiary";
-import CoupleHeart, { coupleSeat } from "../components/couple/CoupleHeart";
+import CoupleHeart, { coupleSeat, couplePartnerAnchor } from "../components/couple/CoupleHeart";
 import CoupleHome from "../components/couple/CoupleHome";
 import { LinkIntro, LinkWaiting } from "../components/couple/CoupleLink";
 import { coupleHeartProps } from "../components/couple/CoupleSheet";
@@ -179,7 +179,7 @@ const CoupleTab = memo(function CoupleTab({
   const insets = useSafeAreaInsets();
   const heartRef = useRef(null);
   const [heartW, setHeartW] = useState(0);
-  const [heartBox, setHeartBox] = useState({ y: 0, h: 0 });
+  const [heartBox, setHeartBox] = useState({ x: 0, y: 0, h: 0 });
   const heartLive = linked ? coupleHeartProps(c, colors, couple.heart) : null;
   const flameOn = !!heartLive && !!heartLive.bothDone && (heartLive.streak || 0) > 0;
   const wantSeat = !!onAiSeat && !!heartLive;
@@ -392,9 +392,9 @@ const CoupleTab = memo(function CoupleTab({
             ref={heartRef}
             collapsable={false}
             onLayout={(e) => {
-              const { y, width, height } = e.nativeEvent.layout;
+              const { x, y, width, height } = e.nativeEvent.layout;
               setHeartW(Math.round(width));
-              setHeartBox({ y, h: height });
+              setHeartBox({ x, y, h: height });
             }}
           >
             <CoupleHeart
@@ -416,9 +416,14 @@ const CoupleTab = memo(function CoupleTab({
           </View>
           {partnerBubbleOpen && (
             <PartnerActionBubble
-              anchor={{ cx: heartW * 0.68, top: heartBox.y + 28, h: 76 }} // 0.68 ≈ đầu con cá (không phải giữa thân)
-              containerW={cardW}
-              containerH={cardH}
+              // Neo theo ĐÚNG vị trí con cá của người kia (tính từ tiến độ hiện tại, cá bơi tới đâu mũi tên chỉ tới đó).
+              // Toạ độ của lớp phủ là so với mép TRONG viền thẻ -> trừ CARD_BORDER. +14: phần ảnh cá trong suốt phía trên vòi nước.
+              anchor={(() => {
+                const a = couplePartnerAnchor(heartW, flameOn ? 1 : heartP?.partnerProgress ?? 0);
+                return { cx: heartBox.x - CARD_BORDER + a.cx - 5, top: heartBox.y - CARD_BORDER + a.top + 14, h: a.h - 14 };
+              })()}
+              containerW={cardW - CARD_BORDER * 2}
+              containerH={cardH - CARD_BORDER * 2}
               colors={colors}
               canFollow={!!onOpenTheoDoi}
               callDisabled={!coupleCall?.available}

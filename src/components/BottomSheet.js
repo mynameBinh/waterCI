@@ -2,7 +2,6 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Animated,
   Easing,
-  Modal,
   PanResponder,
   Pressable,
   StyleSheet,
@@ -11,12 +10,13 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useTheme } from "../context/ThemeContext";
+import EdgeSwipeModal from "./EdgeSwipeModal";
 
 // ── Bottom sheet dùng chung (ChatPlusSheet, SmartCopySheet...) ───────────────
 //  • Bấm BẤT KỲ chỗ nào ngoài bảng (vùng tối) là đóng NGAY – không cần bấm "Xong" hay vuốt.
 //  • Vuốt xuống ở tay nắm / tiêu đề để đóng, thả nhẹ thì bật lại.
 //  • Có animation thoát (parent chỉ cần đặt visible=false, sheet tự trượt xuống rồi mới gỡ).
-//  • Dùng <Modal> gốc -> luôn nằm trên cùng, nhận chạm đúng, Android back chạy qua onRequestClose.
+//  • Dùng <Modal> gốc -> luôn nằm trên cùng; Android back và vuốt cạnh trái gọi onRequestClose.
 const BottomSheet = memo(function BottomSheet({
   visible,
   onClose,
@@ -94,12 +94,13 @@ const BottomSheet = memo(function BottomSheet({
   const slide = open.interpolate({ inputRange: [0, 1], outputRange: [height * 0.6, 0] });
 
   return (
-    <Modal
+    <EdgeSwipeModal
       visible
       transparent
       animationType="none"
       statusBarTranslucent
       onRequestClose={requestClose}
+      dismissOnEdgeSwipe={dismissable}
       supportedOrientations={["portrait", "landscape"]}
     >
       <View style={styles.root}>
@@ -136,7 +137,7 @@ const BottomSheet = memo(function BottomSheet({
           {children}
         </Animated.View>
       </View>
-    </Modal>
+    </EdgeSwipeModal>
   );
 });
 

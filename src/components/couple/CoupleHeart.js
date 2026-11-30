@@ -145,6 +145,13 @@ export const coupleSeat = (w, progress) => {
   return { x: COLW / 2 - START_BACK + travelMax * clamp01(progress), y: WHALE_TOP + WH / 2, size: WH };
 };
 
+// Neo của con cá NGƯỜI KIA (cx/top/h so với góc trên-trái của vùng `row` rộng w) ứng với tiến độ `progress` -> dùng cho PartnerActionBubble
+// để chóp mũi tên luôn chỉ đúng đầu cá, cá bơi tới đâu mũi tên theo tới đó. Công thức y hệt cột cá bên phải (right: -START_BACK, rightX = -travelMax * progress).
+export const couplePartnerAnchor = (w, progress) => {
+  const travelMax = Math.max(0, w / 2 - HEART / 2 - GAP - COLW) + START_BACK;
+  return { cx: w + START_BACK - COLW / 2 - travelMax * clamp01(progress), top: WHALE_TOP, h: WH };
+};
+
 // Ảnh cá: luôn hiện trọn ảnh (contain), không bo tròn nếu theme đã xoá phông, không phóng to thêm
 const Agent = memo(function Agent({ source, themeKey, size, flip, dim, glow, gid = "g", alpha = 1 }) {
   const base = getAiAvatarStyle(themeKey) || {};
@@ -503,7 +510,7 @@ const CoupleHeart = memo(function CoupleHeart({
   partnerDim = false,
   mirrorPartner = true,
   celebrate = true,
-  onPartnerPress, // có hàm này thì chạm vào con cá của người kia sẽ gọi nó (tab Cặp đôi dùng để mở "Theo dõi")
+  onPartnerPress, // có hàm này thì chạm vào con cá của người kia sẽ gọi nó với anchor { cx, top, h, rowW, rowH, bleed } (toạ độ so với vùng row; tab Cặp đôi dùng để mở menu Gọi/Theo dõi)
   bleed = 0, // nước tràn ra hai bên bằng đúng padding ngang của thẻ chứa (ProfileTab: 16) để không bị viền trống
   backdrop = false, // true = thẻ chứa đã có ảnh nền biển: giữ sóng nước động, bỏ san hô tự vẽ (ảnh đã có)
   labelColor, // màu tên hai người (mặc định colors.text)
@@ -962,7 +969,7 @@ const CoupleHeart = memo(function CoupleHeart({
               style={[styles.col, { right: -START_BACK, transform: [{ translateX: rightX }, { translateX: kissR }] }]}>
               <Animated.View style={{ marginTop: WHALE_TOP, transform: [{ translateY: bobYR }, { translateX: swayR }, { rotate: tiltR }, { rotate: kissTiltR }] }}>
                 {onPartnerPress ? (
-                  <Pressable onPress={onPartnerPress} hitSlop={10} accessibilityRole="button" accessibilityLabel={`Xem theo dõi của ${pName}`}>
+                  <Pressable onPress={() => onPartnerPress({ ...couplePartnerAnchor(w, showFlame ? 1 : partnerProgress), rowW: w, rowH: ROW_H, bleed })} hitSlop={10} accessibilityRole="button" accessibilityLabel={`Xem theo dõi của ${pName}`}>
                     <Agent source={partnerSrc} themeKey={partnerThemeKey} size={WH} flip={flipRight} dim={partnerDim} glow={partnerGlow} gid="R" />
                   </Pressable>
                 ) : (
