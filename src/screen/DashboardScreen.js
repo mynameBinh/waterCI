@@ -5,9 +5,9 @@ import Constants from "expo-constants";
 import * as Device from "expo-device";
 import { File as ExpoFile } from "expo-file-system";
 import * as Notifications from "expo-notifications";
+import { AndroidImportance } from "expo-notifications";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   Alert,
   Animated,
   AppState,
@@ -86,6 +86,10 @@ const STORAGE_SELECTED_SOUND = "notif_selected_sound";
 const STORAGE_TASK_REMIND_ENABLED = "notif_task_remind_enabled";
 const STORAGE_TASK_REMIND_TIMES = "notif_task_remind_times";
 const STORAGE_NEW_TASK_NOTIFY = "notif_new_task_enabled";
+const useAnimatedValue = (initialValue) => {
+  const [value] = useState(() => new Animated.Value(initialValue));
+  return value;
+};
 
 // Streak recovery key (lưu tháng đã dùng recovery, format: YYYY-MM)
 const STORAGE_STREAK_RECOVERY_USED = "streak_recovery_used_month";
@@ -121,13 +125,18 @@ const sameJSON = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
 // ─── Component ───────────────────────────────────────────────────────────────
 export default function DashboardScreen({ token, onLogout }) {
   const { colors, accentKey, aiThemeKey } = useTheme();
+  const tokenPayload = useMemo(() => decodeJWT(token), [token]);
+  const username = tokenPayload?.sub || "Đang tải...";
+  const userRole = tokenPayload?.role || "";
   // Agent đang chọn -> gửi kèm các request check-in để backend viết nhận xét đúng tên + tính cách agent
   const agentKeyRef = useRef(aiThemeKey);
-  agentKeyRef.current = aiThemeKey;
-  const agentTextRef = useRef(null); // câu cố định trong bong bóng AI theo agent (aiAgents.js)
-  agentTextRef.current = getAgentContent(aiThemeKey);
-  const agentSlugRef = useRef("");
-  agentSlugRef.current = agentSlug(getAgentName(aiThemeKey)); // header chỉ nhận ASCII nên gửi tên đã bỏ dấu
+  const agentTextRef = useRef(getAgentContent(aiThemeKey)); // câu cố định trong bong bóng AI theo agent (aiAgents.js)
+  const agentSlugRef = useRef(agentSlug(getAgentName(aiThemeKey)));
+  useEffect(() => {
+    agentKeyRef.current = aiThemeKey;
+    agentTextRef.current = getAgentContent(aiThemeKey);
+    agentSlugRef.current = agentSlug(getAgentName(aiThemeKey)); // header chỉ nhận ASCII nên gửi tên đã bỏ dấu
+  }, [aiThemeKey]);
   const insets = useSafeAreaInsets();
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
 
@@ -147,12 +156,10 @@ export default function DashboardScreen({ token, onLogout }) {
   const [activeTab, setActiveTab] = useState("home");
   const [coupleSync, setCoupleSync] = useState(0); // tăng mỗi lần check-in thành công -> tab Cặp đôi tải lại tiến độ của hai người
   // ── Hiệu ứng chuyển tab: fade + trượt nhẹ mỗi khi activeTab đổi ──────────
-  const tabFadeAnim = useRef(new Animated.Value(1)).current;
-  const tabSlideAnim = useRef(new Animated.Value(0)).current;
+  const tabFadeAnim = useAnimatedValue(1);
+  const tabSlideAnim = useAnimatedValue(0);
   const [currentWater, setCurrentWater] = useState(0);
   const [goalMl, setGoalMl] = useState(1800);
-  const [username, setUsername] = useState("Đang tải...");
-  const [userRole, setUserRole] = useState("");
   const [memberTier, setMemberTier] = useState("Thành viên");
   const [streak, setStreak] = useState(0);
   const [completedDates, setCompletedDates] = useState([]);
@@ -175,7 +182,6 @@ export default function DashboardScreen({ token, onLogout }) {
   const submitImageRef = useRef(null); // luôn trỏ tới submitImage mới nhất
   const [selectedGiftModal, setSelectedGiftModal] = useState(null);
   const [showStreakRecovery, setShowStreakRecovery] = useState(false);
-  const [streakRecoveryUsed, setStreakRecoveryUsed] = useState(false);
   // Điều kiện phục hồi do SERVER quyết định (đã tính theo tháng + ngày bỏ lỡ)
   const [recoveryInfo, setRecoveryInfo] = useState({
     can_recover: false,
@@ -214,7 +220,9 @@ export default function DashboardScreen({ token, onLogout }) {
   const [aiBubble, setAiBubble] = useState(null);
   const pendingAiComment = useRef(""); // câu cảm thán AI trả về ở bước quét nước, dùng khi user xác nhận
   const aiBubbleRef = useRef(null);
-  aiBubbleRef.current = aiBubble;
+  useEffect(() => {
+    aiBubbleRef.current = aiBubble;
+  }, [aiBubble]);
   const lastInboxBubble = useRef({ item: null, closedAt: 0 }); // bong bóng hộp thư vừa tắt (để bắt cú bấm trùng lúc nó tự tắt)
   const [inboxSeed, setInboxSeed] = useState(null); // { item, nonce } -> AIChatModal mở cuộc trò chuyện về tin này
   // inbox: tin gốc của hộp thư nếu bong bóng này đến từ hộp thư (useInboxBubbles)
@@ -263,7 +271,6 @@ export default function DashboardScreen({ token, onLogout }) {
 
   // Notifications
   const [isPushEnabled, setIsPushEnabled] = useState(false);
-  const [expoPushToken, setExpoPushToken] = useState("");
   const [showSoundModal, setShowSoundModal] = useState(false);
   const [selectedSound, setSelectedSound] = useState("Chuông ngân (Mặc định)");
   const [permissionStatus, setPermissionStatus] = useState("undetermined"); // quyền thông báo của iOS
@@ -271,7 +278,6 @@ export default function DashboardScreen({ token, onLogout }) {
   const [taskRemindTimes, setTaskRemindTimes] = useState(TASK_DEFAULT_TIMES);
   const [newTaskNotify, setNewTaskNotify] = useState(true);
   const [tasksLoaded, setTasksLoaded] = useState(false); // đã tải task thành công ít nhất 1 lần
-  const selectedSoundRef = useRef("Chuông ngân (Mặc định)");
   const notifPrefsRef = useRef({ push: false, newTask: true });
   const soundOptions = useMemo(
     () => [
@@ -293,7 +299,7 @@ export default function DashboardScreen({ token, onLogout }) {
   // Gán theme + cách xưng hô cho utils/notifications (chỉ gán biến, nên đặt ở thân component để luôn
   // chạy TRƯỚC mọi effect đặt lịch bên dưới)
   setNotificationVoice({ accent: accentKey, aiTheme: aiThemeKey, address: notifAddress });
-  const waterCfgRef = useRef({ push: false, times: [] });
+  const waterCfgRef = useRef({ push: false, times: [], sound: "Chuông ngân (Mặc định)" });
   const voiceMountedRef = useRef(false);
   const presetTimes = useMemo(
     () => [
@@ -435,8 +441,9 @@ export default function DashboardScreen({ token, onLogout }) {
   useEffect(() => {
     // Tab Quà tặng không dùng dữ liệu mục tiêu: bỏ qua để request + setState +
     // re-render cả Dashboard không chen vào lúc hiệu ứng mở đầu của roadmap chạy.
-    if (activeTab === "gifts") return;
-    fetchActiveTask();
+    if (activeTab === "gifts") return undefined;
+    const timer = setTimeout(fetchActiveTask, 0);
+    return () => clearTimeout(timer);
   }, [activeTab, fetchActiveTask]);
 
   // ── Cờ cài đặt dùng trong callback (ref) — tránh phải tạo lại fetchActiveTask ──
@@ -458,14 +465,15 @@ export default function DashboardScreen({ token, onLogout }) {
 
   // ── Nhắc uống nước: đặt lại khi đổi theme / cách xưng hô để ảnh + câu chữ khớp ──────────
   useEffect(() => {
-    waterCfgRef.current = { push: isPushEnabled, times: selectedTimes };
-  }, [isPushEnabled, selectedTimes]);
+    waterCfgRef.current = { push: isPushEnabled, times: selectedTimes, sound: selectedSound };
+  }, [isPushEnabled, selectedTimes, selectedSound]);
   useEffect(() => {
     if (!voiceMountedRef.current) {
       voiceMountedRef.current = true; // lần đầu đã được đặt lịch ở restoreNotificationSettings
       return;
     }
-    if (isPushEnabled) syncWaterReminders(selectedTimes, true, selectedSoundRef.current);
+    const cfg = waterCfgRef.current;
+    if (cfg.push) syncWaterReminders(cfg.times, true, cfg.sound);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [accentKey, aiThemeKey, notifAddress]);
 
@@ -483,7 +491,9 @@ export default function DashboardScreen({ token, onLogout }) {
     }
   }, [token, authFetch]);
   useEffect(() => {
-    if (token) refreshNotifVoice();
+    if (!token) return undefined;
+    const timer = setTimeout(refreshNotifVoice, 0);
+    return () => clearTimeout(timer);
   }, [token, refreshNotifVoice]);
 
   // Mục tiêu nước do backend quyết định (có thể đổi trong ngày) -> lấy lại mỗi khi quay lại app
@@ -500,6 +510,45 @@ export default function DashboardScreen({ token, onLogout }) {
     }
   }, [token, authFetch]);
 
+  const syncScheduledReminders = useCallback(
+    (timesList, enabled, sound) =>
+      syncWaterReminders(timesList, enabled, sound),
+    [],
+  );
+
+  const tryGetPushToken = useCallback(async () => {
+    if (!Device.isDevice) return null;
+
+    try {
+      const projectId =
+        Constants?.expoConfig?.extra?.eas?.projectId ??
+        Constants?.easConfig?.projectId;
+      if (!projectId) return null;
+      return (await Notifications.getExpoPushTokenAsync({ projectId })).data;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const updatePushTokenToBackend = useCallback(
+    async (pushToken) => {
+      if (pushToken === null || pushToken === undefined) return;
+      try {
+        await authFetch(`${API_BASE}/api/users/update-push-token`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ push_token: pushToken }),
+        });
+      } catch {
+        /* ignore */
+      }
+    },
+    [token, authFetch],
+  );
+
   // ── Quay lại app: tải lại task/streak (kéo theo làm mới widget), kiểm tra quyền ──
   useEffect(() => {
     const sub = AppState.addEventListener("change", (state) => {
@@ -511,7 +560,7 @@ export default function DashboardScreen({ token, onLogout }) {
       refreshNotifVoice();
       // Đặt lại nhắc uống nước -> mỗi lần mở app AI có câu nhắc ngẫu nhiên mới
       const cfg = waterCfgRef.current;
-      if (cfg.push) syncWaterReminders(cfg.times, true, selectedSoundRef.current);
+      if (cfg.push) syncWaterReminders(cfg.times, true, cfg.sound);
     });
     return () => sub.remove();
   }, [fetchActiveTask, fetchStreak, refreshGoal, refreshNotifVoice]);
@@ -521,10 +570,6 @@ export default function DashboardScreen({ token, onLogout }) {
     if (!token) return;
 
     // Lấy username từ token (không cần gọi API thêm)
-    const payload = decodeJWT(token);
-    if (payload?.sub) setUsername(payload.sub);
-    if (payload?.role) setUserRole(payload.role);
-
     // Bỏ async đi để các tiến trình con tự xử lý Promise của chúng
     const loadData = () => {
       const headers = { Authorization: `Bearer ${token}` };
@@ -586,7 +631,6 @@ export default function DashboardScreen({ token, onLogout }) {
           savedEnabled,
           savedTimes,
           savedSound,
-          savedRecovery,
           savedTaskOn,
           savedTaskTimes,
           savedNewTask,
@@ -594,7 +638,6 @@ export default function DashboardScreen({ token, onLogout }) {
           AsyncStorage.getItem(STORAGE_PUSH_ENABLED),
           AsyncStorage.getItem(STORAGE_SELECTED_TIMES),
           AsyncStorage.getItem(STORAGE_SELECTED_SOUND),
-          AsyncStorage.getItem(STORAGE_STREAK_RECOVERY_USED),
           AsyncStorage.getItem(STORAGE_TASK_REMIND_ENABLED),
           AsyncStorage.getItem(STORAGE_TASK_REMIND_TIMES),
           AsyncStorage.getItem(STORAGE_NEW_TASK_NOTIFY),
@@ -622,7 +665,6 @@ export default function DashboardScreen({ token, onLogout }) {
 
         setSelectedTimes(times);
         setSelectedSound(sound);
-        selectedSoundRef.current = sound; // phải gán TRƯỚC khi đặt lịch bên dưới
         setTaskRemindEnabled(savedTaskOn !== "false");
         if (savedTaskTimes) setTaskRemindTimes(JSON.parse(savedTaskTimes));
         setNewTaskNotify(savedNewTask !== "false");
@@ -634,11 +676,10 @@ export default function DashboardScreen({ token, onLogout }) {
           if (status === "granted") {
             setIsPushEnabled(true);
             // Lên lịch lại sau mỗi lần mở app — đảm bảo không mất thông báo
-            await syncScheduledReminders(times, true);
+            await syncScheduledReminders(times, true, sound);
             // Push token có thể đổi theo thời gian -> gửi lại cho backend mỗi lần mở app
             tryGetPushToken().then((t) => {
               if (!t) return;
-              setExpoPushToken(t);
               updatePushTokenToBackend(t);
             });
           } else {
@@ -647,21 +688,19 @@ export default function DashboardScreen({ token, onLogout }) {
           }
         }
 
-        // Kiểm tra xem tháng này đã dùng recovery chưa
-        if (savedRecovery) {
-          const thisMonth = new Date().toISOString().slice(0, 7); // YYYY-MM
-          if (savedRecovery === thisMonth) setStreakRecoveryUsed(true);
-        }
       } catch {
         /* ignore */
       }
     };
 
-    loadData();
+    const loadTimer = setTimeout(loadData, 0);
     // Đặt lại lịch thông báo (nhiều lời gọi native) chờ app vẽ xong khung hình đầu
     const restoreTimer = setTimeout(restoreNotificationSettings, 300);
-    return () => clearTimeout(restoreTimer);
-  }, [token, authFetch, fetchStreak]);
+    return () => {
+      clearTimeout(loadTimer);
+      clearTimeout(restoreTimer);
+    };
+  }, [token, authFetch, fetchStreak, syncScheduledReminders, tryGetPushToken, updatePushTokenToBackend]);
 
   // ── Notification listeners ────────────────────────────────────────────────
   useEffect(() => {
@@ -707,21 +746,12 @@ export default function DashboardScreen({ token, onLogout }) {
     if (Platform.OS !== "android") return;
     Notifications.setNotificationChannelAsync("water-reminder", {
       name: "Nhắc nhở uống nước",
-      importance: Notifications.AndroidImportance.MAX,
+      importance: AndroidImportance.MAX,
       vibrationPattern: [0, 250, 250, 250],
       lightColor: "#0ea5e9",
       sound: "pouring_water.mp3",
     }).catch(() => {});
   }, []);
-
-  // ── Notification helpers ──────────────────────────────────────────────────
-  // Dùng utils/notifications.js: chỉ huỷ/đặt lại nhắc uống nước (không đụng nhắc task)
-  // và dùng đúng âm thanh người dùng đã chọn.
-  const syncScheduledReminders = useCallback(
-    (timesList, enabled) =>
-      syncWaterReminders(timesList, enabled, selectedSoundRef.current),
-    [],
-  );
 
   // ── Xin quyền thông báo (chỉ cần quyền, không cần push token) ───────────────
   const requestNotificationPermission = useCallback(async () => {
@@ -761,40 +791,6 @@ export default function DashboardScreen({ token, onLogout }) {
     return true;
   }, []);
 
-  // ── Lấy push token (tuỳ chọn — bỏ qua nếu không có projectId / Expo Go) ────
-  const tryGetPushToken = useCallback(async () => {
-    if (!Device.isDevice) return null; // Simulator/Expo Go preview — bỏ qua lặng lẽ
-
-    try {
-      const projectId =
-        Constants?.expoConfig?.extra?.eas?.projectId ??
-        Constants?.easConfig?.projectId;
-      if (!projectId) return null; // Không có projectId — bỏ qua lặng lẽ
-      return (await Notifications.getExpoPushTokenAsync({ projectId })).data;
-    } catch {
-      return null; // Lỗi bất kỳ — bỏ qua, không block local notification
-    }
-  }, []);
-
-  const updatePushTokenToBackend = useCallback(
-    async (pushToken) => {
-      if (pushToken === null || pushToken === undefined) return; // Chỉ skip khi chưa từng có token (Expo Go)
-      try {
-        await authFetch(`${API_BASE}/api/users/update-push-token`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({ push_token: pushToken }), // '' khi tắt, token thật khi bật
-        });
-      } catch {
-        /* ignore */
-      }
-    },
-    [token],
-  );
-
   const handleTogglePush = useCallback(
     async (value) => {
       if (value) {
@@ -805,20 +801,16 @@ export default function DashboardScreen({ token, onLogout }) {
         // 2. Đặt lịch local notification — luôn hoạt động kể cả Expo Go
         setIsPushEnabled(true);
         await AsyncStorage.setItem(STORAGE_PUSH_ENABLED, "true");
-        await syncScheduledReminders(selectedTimes, true);
+        await syncScheduledReminders(selectedTimes, true, selectedSound);
 
         // 3. Thử lấy push token (tuỳ chọn)
         const pToken = await tryGetPushToken();
-        if (pToken) {
-          setExpoPushToken(pToken);
-          await updatePushTokenToBackend(pToken);
-        }
+        if (pToken) await updatePushTokenToBackend(pToken);
       } else {
         setIsPushEnabled(false);
-        setExpoPushToken("");
         await AsyncStorage.setItem(STORAGE_PUSH_ENABLED, "false");
         await updatePushTokenToBackend("");
-        await syncScheduledReminders([], false);
+        await syncScheduledReminders([], false, selectedSound);
       }
     },
     [
@@ -827,6 +819,7 @@ export default function DashboardScreen({ token, onLogout }) {
       updatePushTokenToBackend,
       syncScheduledReminders,
       selectedTimes,
+      selectedSound,
     ],
   );
 
@@ -837,11 +830,11 @@ export default function DashboardScreen({ token, onLogout }) {
           ? prev.filter((t) => t !== time)
           : [...prev, time].sort();
         AsyncStorage.setItem(STORAGE_SELECTED_TIMES, JSON.stringify(next));
-        if (isPushEnabled) syncScheduledReminders(next, true);
+        if (isPushEnabled) syncScheduledReminders(next, true, selectedSound);
         return next;
       });
     },
-    [isPushEnabled, syncScheduledReminders],
+    [isPushEnabled, selectedSound, syncScheduledReminders],
   );
 
   const handleAddCustomTime = useCallback(() => {
@@ -856,21 +849,20 @@ export default function DashboardScreen({ token, onLogout }) {
       if (prev.includes(customTimeInput)) return prev;
       const next = [...prev, customTimeInput].sort();
       AsyncStorage.setItem(STORAGE_SELECTED_TIMES, JSON.stringify(next));
-      if (isPushEnabled) syncScheduledReminders(next, true);
+      if (isPushEnabled) syncScheduledReminders(next, true, selectedSound);
       return next;
     });
     setShowCustomTimeModal(false);
     setCustomTimeInput("");
-  }, [customTimeInput, isPushEnabled, syncScheduledReminders]);
+  }, [customTimeInput, isPushEnabled, selectedSound, syncScheduledReminders]);
 
   // Wrapper lưu sound vào AsyncStorage khi user thay đổi
   const handleSetSelectedSound = useCallback(
     (sound) => {
       setSelectedSound(sound);
-      selectedSoundRef.current = sound;
       AsyncStorage.setItem(STORAGE_SELECTED_SOUND, sound);
       // Áp dụng âm thanh mới cho các lịch nhắc đã đặt
-      if (isPushEnabled) syncScheduledReminders(selectedTimes, true);
+      if (isPushEnabled) syncScheduledReminders(selectedTimes, true, sound);
     },
     [isPushEnabled, selectedTimes, syncScheduledReminders],
   );
@@ -920,7 +912,6 @@ export default function DashboardScreen({ token, onLogout }) {
         setStreak(data.streak);
         setCompletedDates(data.completed_dates || []);
         setRecoveryInfo({ can_recover: false, recoverable_streak: 0 });
-        setStreakRecoveryUsed(true);
         await AsyncStorage.setItem(STORAGE_STREAK_RECOVERY_USED, thisMonth);
         setShowStreakRecovery(false);
         Alert.alert(
@@ -1020,7 +1011,9 @@ export default function DashboardScreen({ token, onLogout }) {
     },
     [token, activeTask, authFetch, fetchActiveTask, fetchStreak, showAIBubble, registerAppeal],
   );
-  submitTaskRef.current = submitTaskImage;
+  useEffect(() => {
+    submitTaskRef.current = submitTaskImage;
+  }, [submitTaskImage]);
 
   const submitImage = useCallback(
     async (uri) => {
@@ -1077,7 +1070,9 @@ export default function DashboardScreen({ token, onLogout }) {
     },
     [token, authFetch, showAIBubble, registerAppeal],
   );
-  submitImageRef.current = submitImage;
+  useEffect(() => {
+    submitImageRef.current = submitImage;
+  }, [submitImage]);
 
   const handleConfirmVolume = useCallback(
     async (confirmedVol) => {
@@ -1968,8 +1963,8 @@ const DockItem = memo(function DockItem({
   const isActive = activeTab === tab;
 
   // ── Hiệu ứng item to hơn + nhô lên khi active ────────────────────────────
-  const scaleAnim = useRef(new Animated.Value(isActive ? 1.18 : 1)).current;
-  const liftAnim = useRef(new Animated.Value(isActive ? -6 : 0)).current;
+  const scaleAnim = useAnimatedValue(isActive ? 1.18 : 1);
+  const liftAnim = useAnimatedValue(isActive ? -6 : 0);
 
   useEffect(() => {
     Animated.spring(scaleAnim, {
@@ -1984,7 +1979,7 @@ const DockItem = memo(function DockItem({
       friction: 6,
       tension: 160,
     }).start();
-  }, [isActive]);
+  }, [isActive, scaleAnim, liftAnim]);
 
   return (
     <TouchableOpacity
@@ -2038,26 +2033,38 @@ const VolumeSheet = memo(function VolumeSheet({
   const startVolumeRef = useRef(startVol);
   const maxVolumeRef = useRef(maxVolume);
   const heightRef = useRef(CONTAINER_HEIGHT[containerType] ?? 135);
-  maxVolumeRef.current = maxVolume;
-  heightRef.current = CONTAINER_HEIGHT[containerType] ?? 135;
+  useEffect(() => {
+    maxVolumeRef.current = maxVolume;
+    heightRef.current = CONTAINER_HEIGHT[containerType] ?? 135;
+  }, [maxVolume, containerType]);
 
-  const panResponder = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: () => true,
-      onPanResponderGrant: () => {
-        startVolumeRef.current = volumeRef.current;
-      },
-      onPanResponderMove: (_, { dy }) => {
-        const delta = -(dy / heightRef.current) * maxVolumeRef.current;
-        let newVol = Math.round((startVolumeRef.current + delta) / 10) * 10;
-        newVol = Math.min(Math.max(newVol, 10), maxVolumeRef.current);
-        if (newVol === volumeRef.current) return; // bước nhảy 10ml: bỏ qua nhịp trùng
-        volumeRef.current = newVol;
-        setVolume(newVol);
-      },
-    }),
-  ).current;
+  const handlePanResponderGrant = useCallback(() => {
+    startVolumeRef.current = volumeRef.current;
+  }, []);
+  const handlePanResponderMove = useCallback(
+    (_, { dy }) => {
+      const delta = -(dy / heightRef.current) * maxVolumeRef.current;
+      let newVol = Math.round((startVolumeRef.current + delta) / 10) * 10;
+      newVol = Math.min(Math.max(newVol, 10), maxVolumeRef.current);
+      if (newVol === volumeRef.current) return;
+      volumeRef.current = newVol;
+      setVolume(newVol);
+    },
+    [setVolume],
+  );
+  const panResponder = useMemo(
+    () => {
+      // PanResponder stores these callbacks; refs are read only when gestures fire.
+      // eslint-disable-next-line react-hooks/refs
+      return PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: () => true,
+        onPanResponderGrant: handlePanResponderGrant,
+        onPanResponderMove: handlePanResponderMove,
+      });
+    },
+    [handlePanResponderGrant, handlePanResponderMove],
+  );
 
   const containerLabel = CONTAINER_LABELS[containerType] ?? "Vật chứa nước";
   const displayHeight = CONTAINER_HEIGHT[containerType] ?? 135;

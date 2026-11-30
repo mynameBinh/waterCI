@@ -32,6 +32,11 @@ import { MemoriesTab, useFetch } from "./CoupleMemories";
 import { SettingsTab } from "./CoupleSettings";
 import { leftLines } from "./CoupleSheet";
 
+const useAnimatedValue = (initialValue) => {
+  const [value] = useState(() => new Animated.Value(initialValue));
+  return value;
+};
+
 // ── bảng trượt từ dưới lên ──[cite: 1]
 const CLOSE_DIST = 90; // kéo xuống quá bấy nhiêu px thì đóng bảng
 const CLOSE_VELOCITY = 0.8; // hoặc vuốt xuống đủ nhanh (px/ms)
@@ -39,19 +44,25 @@ const BottomSheet = ({ visible, onClose, title, colors, children, flushBottom = 
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
   const [mounted, setMounted] = useState(visible);
-  const anim = useRef(new Animated.Value(0)).current;
-  const drag = useRef(new Animated.Value(0)).current; // độ lệch xuống khi ngón tay đang kéo bảng
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
+  const mountedRef = useRef(visible);
+  const anim = useAnimatedValue(0);
+  const drag = useAnimatedValue(0); // độ lệch xuống khi ngón tay đang kéo bảng
 
   useEffect(() => {
     if (visible) {
       drag.setValue(0);
-      setMounted(true);
+      const frame = requestAnimationFrame(() => {
+        if (!mountedRef.current) {
+          mountedRef.current = true;
+          setMounted(true);
+        }
+      });
       Animated.timing(anim, { toValue: 1, duration: 240, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+      return () => cancelAnimationFrame(frame);
     } else {
       Animated.timing(anim, { toValue: 0, duration: 180, easing: Easing.in(Easing.quad), useNativeDriver: true }).start(({ finished }) => {
         if (finished) {
+          mountedRef.current = false;
           setMounted(false);
           drag.setValue(0);
         }
@@ -67,17 +78,17 @@ const BottomSheet = ({ visible, onClose, title, colors, children, flushBottom = 
       onMoveShouldSetPanResponder: (_e, g) => g.dy > 4 && Math.abs(g.dy) > Math.abs(g.dx),
       onPanResponderMove: (_e, g) => drag.setValue(Math.max(0, g.dy)),
       onPanResponderRelease: (_e, g) => {
-        if (g.dy > CLOSE_DIST || g.vy > CLOSE_VELOCITY) closeRef.current?.();
+        if (g.dy > CLOSE_DIST || g.vy > CLOSE_VELOCITY) onClose?.();
         else snapBack();
       },
       onPanResponderTerminate: snapBack,
     });
-  }, [drag]);
+  }, [drag, onClose]);
 
-  if (!mounted) return null;
+  if (!visible && !mounted) return null;
   const dragFade = drag.interpolate({ inputRange: [0, height * 0.6], outputRange: [1, 0.3], extrapolate: "clamp" });
   return (
-    <EdgeSwipeModal transparent visible animationType="none" statusBarTranslucent onRequestClose={onClose}>
+    <EdgeSwipeModal transparent visible={visible || mounted} animationType="none" statusBarTranslucent onRequestClose={onClose}>
       <KeyboardAvoidingView style={styles.sheetRoot} behavior={Platform.OS === "ios" ? "padding" : "height"}>
         <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: "rgba(0,0,0,0.45)", opacity: Animated.multiply(anim, dragFade) }]}>
           <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityRole="button" accessibilityLabel="Đóng" />
@@ -126,7 +137,7 @@ function useSheetRefresh(colors, fn) {
 
 // ── trái tim to đập nhịp (native driver) ──[cite: 1]
 const BeatHeart = memo(function BeatHeart({ color, size = 70 }) {
-  const t = useRef(new Animated.Value(0)).current;
+  const t = useAnimatedValue(0);
   useEffect(() => {
     const loop = Animated.loop(Animated.timing(t, { toValue: 1, duration: 1400, easing: Easing.linear, useNativeDriver: true }));
     loop.start();
@@ -166,8 +177,8 @@ const SwimFish = memo(function SwimFish({ i, shapeKey, accentA, accentB }) {
 const GlowBar = memo(function GlowBar({ colors, value, done, fish, tint }) {
   const bar = tint || colors.primary;
   const target = done ? 1 : clamp01(value);
-  const grow = useRef(new Animated.Value(0)).current;
-  const bob = useRef(new Animated.Value(0)).current;
+  const grow = useAnimatedValue(0);
+  const bob = useAnimatedValue(0);
   useEffect(() => {
     Animated.spring(grow, { toValue: target, friction: 9, tension: 50, useNativeDriver: false }).start();
   }, [target, grow]);

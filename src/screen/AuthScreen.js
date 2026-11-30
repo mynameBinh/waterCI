@@ -32,7 +32,7 @@ export default function AuthScreen({ onLoginSuccess }) {
   const passwordRef = useRef(null);
 
   // Hiệu ứng logo lơ lửng
-  const floatAnim = useRef(new Animated.Value(0)).current;
+  const [floatAnim] = useState(() => new Animated.Value(0));
   useEffect(() => {
     const anim = Animated.loop(
       Animated.sequence([

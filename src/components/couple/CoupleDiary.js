@@ -69,8 +69,6 @@ export function useDiary(api, enabled = true, cacheKey = "") {
   const [err, setErr] = useState("");
   const mounted = useRef(true);
   const moreLock = useRef(false);
-  const stateRef = useRef(state);
-  stateRef.current = state;
   const loadSeq = useRef(0); // chỉ kết quả của lần tải MỚI NHẤT được ghi (bản cũ về trễ không đè bản mới)
   const gotFresh = useRef(false); // đã có dữ liệu từ server -> bỏ qua bản nhớ trên máy nếu nó đọc xong chậm hơn
 
@@ -95,10 +93,10 @@ export function useDiary(api, enabled = true, cacheKey = "") {
     };
   }, []);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (showLoading = true) => {
     if (!enabled) return;
     const mine = (loadSeq.current += 1);
-    setLoading(true);
+    if (showLoading) setLoading(true);
     try {
       const page = await api(`/api/couple/diary?limit=${FIRST_PAGE}`);
       if (!mounted.current || mine !== loadSeq.current) return;
@@ -111,16 +109,17 @@ export function useDiary(api, enabled = true, cacheKey = "") {
     } catch {
       if (mounted.current && mine === loadSeq.current) setFailed(true); // giữ nguyên dữ liệu cũ
     } finally {
-      if (mounted.current && mine === loadSeq.current) setLoading(false);
+      if (showLoading && mounted.current && mine === loadSeq.current) setLoading(false);
     }
   }, [api, enabled, cacheKey]);
 
   useEffect(() => {
-    load();
+    const task = setTimeout(() => load(false), 0);
+    return () => clearTimeout(task);
   }, [load]);
 
   const loadMore = useCallback(async () => {
-    const { hasMore, nextBefore } = stateRef.current;
+    const { hasMore, nextBefore } = state;
     if (!enabled || !hasMore || !nextBefore || moreLock.current) return;
     moreLock.current = true;
     setLoadingMore(true);
@@ -143,7 +142,7 @@ export function useDiary(api, enabled = true, cacheKey = "") {
       moreLock.current = false;
       if (mounted.current) setLoadingMore(false);
     }
-  }, [api, enabled]);
+  }, [api, enabled, state]);
 
   // Chạy một hành động rồi tải lại trang đầu; trả về true nếu thành công
   const act = useCallback(
@@ -196,7 +195,7 @@ const isEmptyDay = (d) => !d.is_today && !d.my_answer && !d.partner_answer && !d
 
 // ── khung xương khi tải lần đầu ──
 export const Skeleton = ({ colors }) => {
-  const op = useRef(new Animated.Value(0.45)).current;
+  const [op] = useState(() => new Animated.Value(0.45));
   useEffect(() => {
     const loop = Animated.loop(
       Animated.sequence([
@@ -257,7 +256,7 @@ const SERIF = Platform.select({ ios: "Georgia", android: "serif", default: undef
 // Chỉ chạy khi có chuyển động thật sự đáng kể: câu trả lời của người ấy vừa được MỞ sau khi mình gửi câu trả lời.
 // Tôn trọng cài đặt "giảm chuyển động" của máy.
 const Reveal = ({ animate, children }) => {
-  const v = useRef(new Animated.Value(animate ? 0 : 1)).current;
+  const [v] = useState(() => new Animated.Value(animate ? 0 : 1));
   useEffect(() => {
     if (!animate) return undefined;
     let alive = true;
@@ -494,13 +493,10 @@ const DayCard = memo(function DayCard({ colors, day, avatars, partnerName, accen
 
   // Người ấy đã viết nhưng mình chưa mở được -> phong thư niêm phong. Khi mình gửi xong và nó mở ra thì chạy chuyển động nhẹ.
   const partnerSealed = today && !!day.partner_answered && !day.partner_answer;
-  const wasSealed = useRef(false);
-  if (partnerSealed) wasSealed.current = true;
-
   let partnerBlock = null;
   if (day.partner_answer) {
     partnerBlock = (
-      <Reveal animate={wasSealed.current}>
+      <Reveal animate={today && !!day.partner_answered}>
         <AnswerBlock colors={colors} who={partnerName} avatar={pAv} tone="theirs" accent={accent} inCard={today}>
           <Text style={[styles.answerText, { color: colors.text }]}>{day.partner_answer}</Text>
         </AnswerBlock>
@@ -600,12 +596,28 @@ export const DiaryTab = ({ colors, diary, avatars = {}, partnerName, partnerAcce
   const view = useRef(0);
   const content = useRef(0);
   const { days: loadedDays, loaded, failed, hasMore, loadingMore, busy, err, reload, loadMore, addNote, editNote, removeNote } = diary;
+  const {
+    question: todayQuestion,
+    my_answer: todayAnswer,
+    partner_answer: partnerAnswer,
+  } = todayInfo || {};
   // Server chưa trả ngày hôm nay (nhật ký trống) nhưng đã có câu hỏi: dựng thẻ "hôm nay" từ trạng thái cặp đôi
-  const days =
-    todayInfo?.question && !loadedDays.some((d) => d.is_today)
-      ? [{ day: "today", label: "Hôm nay", is_today: true, question: todayInfo.question, my_answer: todayInfo.my_answer || null,
-          partner_answered: !!todayInfo.partner_answer, partner_answer: todayInfo.partner_answer || null, notes: [] }, ...loadedDays]
-      : loadedDays;
+  const days = useMemo(() => {
+    if (!todayQuestion || loadedDays.some((d) => d.is_today)) return loadedDays;
+    return [
+      {
+        day: "today",
+        label: "Hôm nay",
+        is_today: true,
+        question: todayQuestion,
+        my_answer: todayAnswer || null,
+        partner_answered: !!partnerAnswer,
+        partner_answer: partnerAnswer || null,
+        notes: [],
+      },
+      ...loadedDays,
+    ];
+  }, [todayQuestion, todayAnswer, partnerAnswer, loadedDays]);
 
   // Gộp các ngày trống liền nhau + chèn tiêu đề tháng khi sang tháng khác
   const items = useMemo(() => {

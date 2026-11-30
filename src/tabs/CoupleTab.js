@@ -113,7 +113,9 @@ const CoupleTab = memo(function CoupleTab({
 
   // ── TỰ ĐỘNG LÀM MỚI: tab đang hiển thị -> tải lại định kỳ + ngay khi app quay lại từ nền ──
   const reloadRef = useRef(reload);
-  reloadRef.current = reload;
+  useEffect(() => {
+    reloadRef.current = reload;
+  }, [reload]);
   const busyRef = useRef(false);
   const silentReload = useCallback(async () => {
     if (busyRef.current) return; // chưa xong lần trước thì bỏ qua, không chồng request
@@ -190,53 +192,54 @@ const CoupleTab = memo(function CoupleTab({
 
   // ── Hoạt ảnh cá CHỈ chạy khi người dùng đang nhìn thấy tab ──
   const celebStore = `couple_celebrated:${username || ""}`;
-  const seenRef = useRef("");
-  const [seenLoaded, setSeenLoaded] = useState(false);
+  const [seenState, setSeenState] = useState({ store: "", value: "" });
   useEffect(() => {
     let alive = true;
     AsyncStorage.getItem(celebStore)
-      .then((v) => { seenRef.current = v || ""; })
-      .catch(() => { seenRef.current = ""; })
-      .finally(() => { if (alive) setSeenLoaded(true); });
+      .then((value) => {
+        if (alive) setSeenState({ store: celebStore, value: value || "" });
+      })
+      .catch(() => {
+        if (alive) setSeenState({ store: celebStore, value: "" });
+      });
     return () => { alive = false; };
   }, [celebStore]);
+  const seenLoaded = seenState.store === celebStore;
   const celebKey = flameOn ? `${localDay()}|${heartLive.streak}` : null;
-  const celebDecision = useRef(null);
-  if (celebKey && seenLoaded && celebDecision.current?.key !== celebKey) celebDecision.current = { key: celebKey, play: seenRef.current !== celebKey };
-  const skipCeleb = !!celebKey && celebDecision.current?.key === celebKey && !celebDecision.current.play;
+  const skipCeleb = !!celebKey && seenLoaded && seenState.value === celebKey;
 
   const [playOn, setPlayOn] = useState(false);
   useEffect(() => {
     if (!active) {
-      setPlayOn(false);
-      return undefined;
+      const frame = requestAnimationFrame(() => setPlayOn(false));
+      return () => cancelAnimationFrame(frame);
     }
     if (hideMine || !seenLoaded || syncing) return undefined;
     const id = setTimeout(() => setPlayOn(true), COUPLE_PLAY_DELAY);
     return () => clearTimeout(id);
   }, [active, hideMine, seenLoaded, syncing]);
   useEffect(() => {
-    if (!playOn || !celebKey || !celebDecision.current?.play) return undefined;
+    if (!active || !playOn || !celebKey || skipCeleb) return undefined;
     const id = setTimeout(() => {
-      seenRef.current = celebKey;
       AsyncStorage.setItem(celebStore, celebKey).catch(() => {});
     }, 3000);
     return () => clearTimeout(id);
-  }, [playOn, celebKey, celebStore]);
+  }, [active, playOn, celebKey, celebStore, skipCeleb]);
 
-  const shownRef = useRef(null);
-  if (!heartLive) shownRef.current = null;
-  else if (!shownRef.current) shownRef.current = { ...heartLive, myProgress: 0, partnerProgress: 0, bothDone: false };
-  else if (playOn || skipCeleb) shownRef.current = heartLive;
-  else if (!active) {
-    // Tab đang ẩn (người dùng không nhìn thấy): cho cá về đúng tiến độ MỚI ngay, lặng lẽ.
-    // Chỉ giữ bothDone/streak cũ để màn "BÙM" + cá con mới sinh vẫn chờ tới lúc mở tab mới diễn.
-    shownRef.current = { ...heartLive, bothDone: shownRef.current.bothDone, streak: shownRef.current.streak };
-  }
-  const heartP = shownRef.current;
+  const introPending = active && !playOn && !skipCeleb;
+  const celebrationPending = !active && !!celebKey && !skipCeleb;
+  const heartP = !heartLive
+    ? null
+    : introPending
+      ? { ...heartLive, myProgress: 0, partnerProgress: 0, bothDone: false }
+      : celebrationPending
+        ? { ...heartLive, bothDone: false }
+        : heartLive;
   const myProg = heartP?.myProgress ?? 0;
   const aiSeatedRef = useRef(aiSeated);
-  aiSeatedRef.current = aiSeated;
+  useEffect(() => {
+    aiSeatedRef.current = aiSeated;
+  }, [aiSeated]);
 
   const measureSeat = useCallback(() => {
     if (!seatOn || !heartRef.current || aiSeatedRef.current) return;
@@ -260,7 +263,7 @@ const CoupleTab = memo(function CoupleTab({
       seatSentRef.current = false;
       return undefined;
     }
-    setGaveUp(false);
+    const resetFrame = requestAnimationFrame(() => setGaveUp(false));
     let tries = 0;
     const first = setTimeout(measureSeat, 110);
     const poll = setInterval(() => {
@@ -274,6 +277,7 @@ const CoupleTab = memo(function CoupleTab({
       if (!aiSeatedRef.current && !seatSentRef.current) setGaveUp(true);
     }, 2800);
     return () => {
+      cancelAnimationFrame(resetFrame);
       clearTimeout(first);
       clearInterval(poll);
       clearTimeout(giveUp);
@@ -282,7 +286,9 @@ const CoupleTab = memo(function CoupleTab({
 
   // rời tab / tab bị huỷ -> luôn trả nút AI về chỗ cũ (không để ghế treo lại)
   const onAiSeatRef = useRef(onAiSeat);
-  onAiSeatRef.current = onAiSeat;
+  useEffect(() => {
+    onAiSeatRef.current = onAiSeat;
+  }, [onAiSeat]);
   useEffect(
     () => () => {
       onAiSeatRef.current?.(null);

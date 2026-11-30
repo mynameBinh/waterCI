@@ -60,6 +60,13 @@ import ChatPlusSheet, { CHAT_MODELS } from "./ChatPlusSheet";
 import ChoiceButtons from "./fileTools/ChoiceButtons";
 import AssistantActionCards from "./assistant/actions/AssistantActionCards";
 import { INBOX_LABEL, isInboxUnread } from "./assistant/inbox/AssistantInbox";
+import { splitAssistantBubbles, stripAssistantBubbleMarkers } from "./assistant/chatBubbles";
+import {
+  upsertChatProgressStep,
+  createChatProgressParser,
+  extractChatProgress,
+  hasMeaningfulChatProgress,
+} from "./assistant/chatProgress";
 import { applyFileMeta, extractChoices, extractFromAttrs, googleLinks, SERVER_FORMATS } from "./fileTools/exportMeta";
 import FileCardV2 from "./fileTools/FileCardV2";
 import { GoogleAccountSheet } from "./fileTools/GoogleAccountSection";
@@ -152,7 +159,7 @@ const SUGGESTIONS = [
 ];
 
 const PREFS_KEY = "ai_chat_prefs_v1";
-const DEFAULT_PREFS = { model: "fast", thinking: false, webSearch: false };
+const DEFAULT_PREFS = { model: "fast", webSearch: false };
 
 // Chip nhỏ báo chế độ đang bật (chạm để tắt)
 const ModeChip = memo(function ModeChip({ icon, label, onClear, colors }) {
@@ -1086,7 +1093,7 @@ const DocModal = memo(function DocModal({ visible, onClose, title, body, colors,
       Alert.alert("Không tạo được file", e?.message || "Bạn thử lại nhé.");
     }
   };
-  const Btn = ({ icon, label, onPress, disabled, active }) => (
+  const renderButton = ({ icon, label, onPress, disabled, active }) => (
     <TouchableOpacity
       onPress={onPress}
       disabled={disabled}
@@ -1116,18 +1123,18 @@ const DocModal = memo(function DocModal({ visible, onClose, title, body, colors,
     >
       <View style={{ flex: 1, backgroundColor: colors.card || colors.background, paddingTop: insets.top }}>
         <View style={[docStyles.mHead, { borderBottomColor: colors.border }]}>
-          <Btn icon="close" label="Đóng" onPress={onClose} />
+          {renderButton({ icon: "close", label: "Đóng", onPress: onClose })}
           <Text
             numberOfLines={1}
             style={{ flex: 1, color: colors.text, fontSize: 15.5, fontWeight: "800", marginHorizontal: 6 }}
           >
             {title || "Văn bản"}
           </Text>
-          <Btn label="A−" onPress={() => setFs((v) => Math.max(DOC_FS_MIN, v - 1))} disabled={fs <= DOC_FS_MIN} />
-          <Btn label="A+" onPress={() => setFs((v) => Math.min(DOC_FS_MAX, v + 1))} disabled={fs >= DOC_FS_MAX} />
-          <Btn icon={ok ? "checkmark" : "copy-outline"} label="Sao chép" onPress={copy} active={ok} />
+          {renderButton({ label: "A−", onPress: () => setFs((v) => Math.max(DOC_FS_MIN, v - 1)), disabled: fs <= DOC_FS_MIN })}
+          {renderButton({ label: "A+", onPress: () => setFs((v) => Math.min(DOC_FS_MAX, v + 1)), disabled: fs >= DOC_FS_MAX })}
+          {renderButton({ icon: ok ? "checkmark" : "copy-outline", label: "Sao chép", onPress: copy, active: ok })}
           {canWord && (
-            <Btn icon={busy ? "hourglass-outline" : "download-outline"} label="Tải Word" onPress={saveWord} disabled={busy} />
+            renderButton({ icon: busy ? "hourglass-outline" : "download-outline", label: "Tải Word", onPress: saveWord, disabled: busy })
           )}
         </View>
         <ScrollView
@@ -1325,7 +1332,7 @@ const svgStream = (s) => {
 
 // Bỏ khối SVG khi sao chép / chia sẻ câu trả lời dạng chữ
 const stripSvg = (s) =>
-  String(s || "")
+  stripAssistantBubbleMarkers(s)
     .replace(/```(?:svg|mindmap|images)[ \t]*\r?\n[\s\S]*?```/gi, "")
     .replace(DOC_RE, (_m, t, b) => (docTitle(t) ? docTitle(t) + "\n\n" : "") + String(b).trim())
     .replace(/\n{3,}/g, "\n\n")
@@ -1386,11 +1393,11 @@ const ZoomModal = memo(function ZoomModal({
   const [ready, setReady] = useState(false);
   const [hint, setHint] = useState(false);
   const hintOn = useRef(false);
-  const X = useRef(new Animated.Value(0)).current;
-  const Y = useRef(new Animated.Value(0)).current;
-  const R = useRef(new Animated.Value(1)).current;
-  const anim = useRef(new Animated.Value(0)).current;
-  const st = useRef({ s: 1, tx: 0, ty: 0 }).current; // s = tỉ lệ hiển thị; (tx,ty) = vị trí góc trên-trái của hình trong khung
+  const [X] = useState(() => new Animated.Value(0));
+  const [Y] = useState(() => new Animated.Value(0));
+  const [R] = useState(() => new Animated.Value(1));
+  const [anim] = useState(() => new Animated.Value(0));
+  const st = useRef({ s: 1, tx: 0, ty: 0 }); // s = tỉ lệ hiển thị; (tx,ty) = vị trí góc trên-trái của hình trong khung
   const g = useRef({
     mode: 0,
     moved: false,
@@ -1404,8 +1411,8 @@ const ZoomModal = memo(function ZoomModal({
     lastTap: 0,
     lastX: 0,
     lastY: 0,
-  }).current;
-  const geo = useRef({}).current; // thông số mới nhất cho PanResponder (được tạo một lần)
+  });
+  const geo = useRef({}); // thông số mới nhất cho PanResponder (được tạo một lần)
 
   // Hình được vẽ ở kích thước "base" (đủ nét, có trần diện tích để khỏi tốn bộ nhớ), phóng/thu bằng transform
   const base = Math.max(
@@ -1413,32 +1420,37 @@ const ZoomModal = memo(function ZoomModal({
     Math.min(1.25, Math.sqrt(1.2e6 / Math.max(1, cw * ch))),
   );
   const fitS = vp.w > 0 ? Math.min((vp.w - 24) / cw, (vp.h - 24) / ch) : 1;
-  geo.cw = cw;
-  geo.ch = ch;
-  geo.base = base;
-  geo.vw = vp.w;
-  geo.vh = vp.h;
-  geo.fit = fitS;
-  geo.start = Math.min(fitS, 1.5);
-  geo.min = Math.max(0.05, Math.min(fitS, 1) * 0.6);
-  geo.max = Math.max(4, fitS * 4);
+  useEffect(() => {
+    geo.current = {
+      cw,
+      ch,
+      base,
+      vw: vp.w,
+      vh: vp.h,
+      fit: fitS,
+      start: Math.min(fitS, 1.5),
+      min: Math.max(0.05, Math.min(fitS, 1) * 0.6),
+      max: Math.max(4, fitS * 4),
+    };
+  }, [cw, ch, base, vp.w, vp.h, fitS]);
 
   // Quy đổi (s, tx, ty) -> transform. RN scale quanh TÂM view nên cần bù: X = tx + (cw*s - cw*base)/2
   const apply = useCallback((s0, tx0, ty0) => {
-    const s = clampN(s0, geo.min, geo.max);
-    const tx = clampPan(tx0, geo.vw, geo.cw * s);
-    const ty = clampPan(ty0, geo.vh, geo.ch * s);
-    st.s = s;
-    st.tx = tx;
-    st.ty = ty;
-    X.setValue(tx + (geo.cw * s - geo.cw * geo.base) / 2);
-    Y.setValue(ty + (geo.ch * s - geo.ch * geo.base) / 2);
-    R.setValue(s / geo.base);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+    const bounds = geo.current;
+    const s = clampN(s0, bounds.min, bounds.max);
+    const tx = clampPan(tx0, bounds.vw, bounds.cw * s);
+    const ty = clampPan(ty0, bounds.vh, bounds.ch * s);
+    st.current.s = s;
+    st.current.tx = tx;
+    st.current.ty = ty;
+    X.setValue(tx + (bounds.cw * s - bounds.cw * bounds.base) / 2);
+    Y.setValue(ty + (bounds.ch * s - bounds.ch * bounds.base) / 2);
+    R.setValue(s / bounds.base);
+  }, [X, Y, R]);
 
   const animateTo = useCallback(
     (s1, tx1, ty1) => {
-      const f = { s: st.s, tx: st.tx, ty: st.ty };
+      const f = { s: st.current.s, tx: st.current.tx, ty: st.current.ty };
       anim.stopAnimation();
       anim.removeAllListeners();
       anim.setValue(0);
@@ -1456,141 +1468,157 @@ const ZoomModal = memo(function ZoomModal({
         useNativeDriver: false,
       }).start(() => anim.removeAllListeners());
     },
-    [apply], // eslint-disable-line react-hooks/exhaustive-deps
+    [apply, anim],
   );
 
   const goFit = useCallback(
     (animate) => {
-      const s = geo.start;
-      const tx = (geo.vw - geo.cw * s) / 2;
-      const ty = (geo.vh - geo.ch * s) / 2;
+      const bounds = geo.current;
+      const s = bounds.start;
+      const tx = (bounds.vw - bounds.cw * s) / 2;
+      const ty = (bounds.vh - bounds.ch * s) / 2;
       if (animate) animateTo(s, tx, ty);
       else apply(s, tx, ty);
     },
-    [apply, animateTo], // eslint-disable-line react-hooks/exhaustive-deps
+    [apply, animateTo],
   );
 
   // Phóng tới tỉ lệ s1 sao cho điểm (px,py) trong khung đứng yên
   const zoomAt = useCallback(
     (px, py, s1) => {
-      const s = clampN(s1, geo.min, geo.max);
-      const cx = (px - st.tx) / st.s;
-      const cy = (py - st.ty) / st.s;
+      const s = clampN(s1, geo.current.min, geo.current.max);
+      const cx = (px - st.current.tx) / st.current.s;
+      const cy = (py - st.current.ty) / st.current.s;
       animateTo(s, px - cx * s, py - cy * s);
     },
-    [animateTo], // eslint-disable-line react-hooks/exhaustive-deps
+    [animateTo],
   );
 
   useEffect(() => {
     if (!visible) {
-      setReady(false);
-      setHint(false);
       hintOn.current = false;
       return undefined;
     }
     if (vp.w > 0) {
       anim.stopAnimation();
       goFit(false);
-      setReady(true);
-      setHint(true);
       hintOn.current = true;
-      const id = setTimeout(() => {
+      const readyTimer = setTimeout(() => {
+        setReady(true);
+        setHint(true);
+      }, 0);
+      const hintTimer = setTimeout(() => {
         hintOn.current = false;
         setHint(false);
       }, 4500);
-      return () => clearTimeout(id);
+      return () => {
+        clearTimeout(readyTimer);
+        clearTimeout(hintTimer);
+      };
     }
     return undefined;
   }, [visible, vp.w, vp.h, cw, ch]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const pan = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: () => true,
-      onPanResponderTerminationRequest: () => false,
-      onPanResponderGrant: (e) => {
-        anim.stopAnimation();
-        g.moved = false;
-        g.t0 = Date.now();
-        const t = e.nativeEvent.touches[0];
-        g.p0 = t ? { x: t.locationX, y: t.locationY } : { x: 0, y: 0 };
-        rebase(e);
-      },
-      onPanResponderMove: (e) => {
-        const p = e.nativeEvent.touches.map((t) => ({
-          x: t.locationX,
-          y: t.locationY,
-        }));
-        if (!p.length) return;
-        const n = p.length >= 2 ? 2 : 1;
-        if (n !== g.mode) {
-          rebase(e); // đổi số ngón giữa chừng: lấy mốc mới để hình không bị giật
-          return;
-        }
-        if (n === 2) {
-          const mx = (p[0].x + p[1].x) / 2;
-          const my = (p[0].y + p[1].y) / 2;
-          const d = Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y);
-          const s1 = clampN((g.s0 * d) / g.d0, geo.min, geo.max);
-          const cx = (g.m0.x - g.tx0) / g.s0; // điểm của hình nằm dưới giữa 2 ngón lúc bắt đầu
-          const cy = (g.m0.y - g.ty0) / g.s0;
-          apply(s1, mx - cx * s1, my - cy * s1);
-          g.moved = true;
-        } else {
-          const dx = p[0].x - g.m0.x;
-          const dy = p[0].y - g.m0.y;
-          if (!g.moved && Math.hypot(dx, dy) < 6) return;
-          g.moved = true;
-          apply(g.s0, g.tx0 + dx, g.ty0 + dy);
-        }
-        if (hintOn.current) {
-          hintOn.current = false;
-          setHint(false);
-        }
-      },
-      onPanResponderRelease: () => {
-        g.mode = 0;
-        if (g.moved || Date.now() - g.t0 > 350) return;
-        const now = Date.now();
-        const { x, y } = g.p0;
-        if (
-          now - g.lastTap < 320 &&
-          Math.hypot(x - g.lastX, y - g.lastY) < 40
-        ) {
-          g.lastTap = 0;
-          if (st.s > geo.start * 1.3) goFit(true);
-          else zoomAt(x, y, Math.max(1.2, geo.start * 2.5));
-        } else {
-          g.lastTap = now;
-          g.lastX = x;
-          g.lastY = y;
-        }
-      },
-      onPanResponderTerminate: () => {
-        g.mode = 0;
-      },
-    }),
-  ).current;
-
-  function rebase(e) {
+  const rebase = useCallback((e) => {
     const p = e.nativeEvent.touches.map((t) => ({
       x: t.locationX,
       y: t.locationY,
     }));
     if (!p.length) return;
     if (p.length >= 2) {
-      g.mode = 2;
-      g.m0 = { x: (p[0].x + p[1].x) / 2, y: (p[0].y + p[1].y) / 2 };
-      g.d0 = Math.max(1, Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y));
+      g.current.mode = 2;
+      g.current.m0 = { x: (p[0].x + p[1].x) / 2, y: (p[0].y + p[1].y) / 2 };
+      g.current.d0 = Math.max(1, Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y));
     } else {
-      g.mode = 1;
-      g.m0 = p[0];
-      g.d0 = 1;
+      g.current.mode = 1;
+      g.current.m0 = p[0];
+      g.current.d0 = 1;
     }
-    g.s0 = st.s;
-    g.tx0 = st.tx;
-    g.ty0 = st.ty;
-  }
+    g.current.s0 = st.current.s;
+    g.current.tx0 = st.current.tx;
+    g.current.ty0 = st.current.ty;
+  }, []);
+
+  const handlePanGrant = useCallback((e) => {
+    anim.stopAnimation();
+    g.current.moved = false;
+    g.current.t0 = Date.now();
+    const t = e.nativeEvent.touches[0];
+    g.current.p0 = t ? { x: t.locationX, y: t.locationY } : { x: 0, y: 0 };
+    rebase(e);
+  }, [anim, rebase]);
+
+  const handlePanMove = useCallback((e) => {
+    const p = e.nativeEvent.touches.map((t) => ({
+      x: t.locationX,
+      y: t.locationY,
+    }));
+    if (!p.length) return;
+    const n = p.length >= 2 ? 2 : 1;
+    if (n !== g.current.mode) {
+      rebase(e);
+      return;
+    }
+    if (n === 2) {
+      const mx = (p[0].x + p[1].x) / 2;
+      const my = (p[0].y + p[1].y) / 2;
+      const d = Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y);
+      const bounds = geo.current;
+      const s1 = clampN((g.current.s0 * d) / g.current.d0, bounds.min, bounds.max);
+      const cx = (g.current.m0.x - g.current.tx0) / g.current.s0;
+      const cy = (g.current.m0.y - g.current.ty0) / g.current.s0;
+      apply(s1, mx - cx * s1, my - cy * s1);
+      g.current.moved = true;
+    } else {
+      const dx = p[0].x - g.current.m0.x;
+      const dy = p[0].y - g.current.m0.y;
+      if (!g.current.moved && Math.hypot(dx, dy) < 6) return;
+      g.current.moved = true;
+      apply(g.current.s0, g.current.tx0 + dx, g.current.ty0 + dy);
+    }
+    if (hintOn.current) {
+      hintOn.current = false;
+      setHint(false);
+    }
+  }, [apply, rebase]);
+
+  const handlePanRelease = useCallback(() => {
+    g.current.mode = 0;
+    if (g.current.moved || Date.now() - g.current.t0 > 350) return;
+    const now = Date.now();
+    const { x, y } = g.current.p0;
+    if (
+      now - g.current.lastTap < 320 &&
+      Math.hypot(x - g.current.lastX, y - g.current.lastY) < 40
+    ) {
+      g.current.lastTap = 0;
+      const start = geo.current.start;
+      if (st.current.s > start * 1.3) goFit(true);
+      else zoomAt(x, y, Math.max(1.2, start * 2.5));
+    } else {
+      g.current.lastTap = now;
+      g.current.lastX = x;
+      g.current.lastY = y;
+    }
+  }, [goFit, zoomAt]);
+
+  const handlePanTerminate = useCallback(() => {
+    g.current.mode = 0;
+  }, []);
+
+  const pan = useMemo(() => {
+    // PanResponder stores handlers that access refs only when gesture events fire.
+    // eslint-disable-next-line react-hooks/refs
+    return PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: handlePanGrant,
+      onPanResponderMove: handlePanMove,
+      onPanResponderRelease: handlePanRelease,
+      onPanResponderTerminate: handlePanTerminate,
+    });
+  }, [handlePanGrant, handlePanMove, handlePanRelease, handlePanTerminate]);
 
   const btn = {
     width: 38,
@@ -1603,7 +1631,10 @@ const ZoomModal = memo(function ZoomModal({
     borderColor: colors.primaryBorder,
     marginTop: 8,
   };
-  const step = (f) => zoomAt(vp.w / 2, vp.h / 2, st.s * f);
+  const step = useCallback(
+    (f) => zoomAt(vp.w / 2, vp.h / 2, st.current.s * f),
+    [vp.w, vp.h, zoomAt],
+  );
 
   return (
     <EdgeSwipeModal
@@ -2215,15 +2246,14 @@ const ImagesBlock = memo(function ImagesBlock({ src, colors, pending }) {
     if (sel < 0 || !data) return undefined;
     let alive = true;
     const it = data.items[sel];
-    setFull(null);
     const tryUri = (uri, next) =>
       Image.getSize(
         uri,
-        (w, h) => alive && setFull({ uri, w: w || 4, h: h || 3 }),
+        (w, h) => alive && setFull({ sel, uri, w: w || 4, h: h || 3 }),
         () => {
           if (!alive) return;
           if (next) next();
-          else setFull({ uri: it.t, w: 4, h: 3 });
+          else setFull({ sel, uri: it.t, w: 4, h: 3 });
         },
       );
     tryUri(it.u, it.u !== it.t ? () => tryUri(it.t, null) : null);
@@ -2239,6 +2269,7 @@ const ImagesBlock = memo(function ImagesBlock({ src, colors, pending }) {
     .filter(({ i }) => !failed[i]);
   if (!list.length) return null;
   const cur = sel >= 0 ? data.items[sel] : null;
+  const fullForSelection = full?.sel === sel ? full : null;
 
   return (
     <View
@@ -2293,7 +2324,7 @@ const ImagesBlock = memo(function ImagesBlock({ src, colors, pending }) {
                 backgroundColor: colors.primarySoft,
               }}
             />
-            {sel === i && !full && (
+            {sel === i && !fullForSelection && (
               <View
                 style={[
                   StyleSheet.absoluteFill,
@@ -2312,7 +2343,7 @@ const ImagesBlock = memo(function ImagesBlock({ src, colors, pending }) {
           </TouchableOpacity>
         ))}
       </ScrollView>
-      {cur && full && (
+      {cur && fullForSelection && (
         <ZoomModal
           visible
           onClose={() => {
@@ -2321,11 +2352,11 @@ const ImagesBlock = memo(function ImagesBlock({ src, colors, pending }) {
           }}
           title={cur.c || cur.s || "Ảnh tham khảo"}
           colors={colors}
-          cw={full.w}
-          ch={full.h}
+          cw={fullForSelection.w}
+          ch={fullForSelection.h}
           render={(pw, ph) => (
             <Image
-              source={{ uri: full.uri }}
+              source={{ uri: fullForSelection.uri }}
               style={{ width: pw, height: ph }}
               resizeMode="contain"
             />
@@ -2403,21 +2434,24 @@ const AssistantBody = memo(function AssistantBody({
   // (hình hiện nguyên khối, không "gõ" từng ký tự mã).
   const segs = useMemo(() => {
     const out = [];
-    splitDoc(shown).forEach((piece) => {
-      if (piece.type === "doc") {
-        out.push(piece);
-        return;
-      }
-      if (!piece.text.trim()) return;
-      const pre = extractFromAttrs(extractChoices(piece.text).text);
-      const parsed = applyFileMeta(parseReply(pre.text), pre.info);
-      parsed.segments.forEach((x) => {
-        if (x.type === "text") out.push(...splitSvg(x.text));
-        else out.push(x);
+    splitAssistantBubbles(shown, streaming).forEach((bubble, bubbleIndex) => {
+      if (bubbleIndex) out.push({ type: "bubble" });
+      splitDoc(bubble).forEach((piece) => {
+        if (piece.type === "doc") {
+          out.push(piece);
+          return;
+        }
+        if (!piece.text.trim()) return;
+        const pre = extractFromAttrs(extractChoices(piece.text).text);
+        const parsed = applyFileMeta(parseReply(pre.text), pre.info);
+        parsed.segments.forEach((x) => {
+          if (x.type === "text") out.push(...splitSvg(x.text));
+          else out.push(x);
+        });
       });
     });
     return out;
-  }, [shown]);
+  }, [shown, streaming]);
   const total = useMemo(
     () =>
       segs.reduce(
@@ -2445,13 +2479,17 @@ const AssistantBody = memo(function AssistantBody({
   }, [n, total, fresh]); // eslint-disable-line react-hooks/exhaustive-deps
 
   let remaining = fresh ? n : total;
-  const out = [];
+  const groups = [[]];
   segs.forEach((s, i) => {
+    if (s.type === "bubble") {
+      groups.push([]);
+      return;
+    }
     if (s.type === "text") {
       const take = Math.max(0, remaining);
       remaining -= s.text.length;
       if (take > 0)
-        out.push(
+        groups[groups.length - 1].push(
           <RichText
             key={i}
             content={
@@ -2464,7 +2502,7 @@ const AssistantBody = memo(function AssistantBody({
       const take = Math.max(0, remaining);
       remaining -= s.body.length;
       if (take > 0 || !fresh)
-        out.push(
+        groups[groups.length - 1].push(
           <DocBlock
             key={i}
             title={s.title}
@@ -2476,13 +2514,13 @@ const AssistantBody = memo(function AssistantBody({
         );
     } else if (s.type === "svg") {
       if (remaining >= 0)
-        out.push(<SvgBlock key={i} xml={s.body} colors={colors} />);
+        groups[groups.length - 1].push(<SvgBlock key={i} xml={s.body} colors={colors} />);
     } else if (s.type === "mindmap") {
       if (remaining >= 0)
-        out.push(<MindmapBlock key={i} src={s.body} colors={colors} />);
+        groups[groups.length - 1].push(<MindmapBlock key={i} src={s.body} colors={colors} />);
     } else if (s.type === "images") {
       if (remaining >= 0)
-        out.push(
+        groups[groups.length - 1].push(
           <ImagesBlock
             key={i}
             src={s.body}
@@ -2491,7 +2529,7 @@ const AssistantBody = memo(function AssistantBody({
           />,
         );
     } else if (remaining >= 0) {
-      out.push(
+      groups[groups.length - 1].push(
         SERVER_FORMATS.includes(s.fmt) ? (
           <FileCardV2 key={i} file={s} colors={colors} ctx={ctx} />
         ) : (
@@ -2501,10 +2539,33 @@ const AssistantBody = memo(function AssistantBody({
     }
   });
   if (sv.drawing)
-    out.push(<SvgDrawing key="drawing" colors={colors} kind={sv.drawing} />);
+    groups[groups.length - 1].push(<SvgDrawing key="drawing" colors={colors} kind={sv.drawing} />);
+  const visibleGroups = groups.filter((group) => group.length);
+  if (visibleGroups.length > 1)
+    return (
+      <View>
+        {visibleGroups.map((group, i) => (
+          <View
+            key={i}
+            style={{
+              alignSelf: "stretch",
+              marginTop: i ? 6 : 0,
+              paddingHorizontal: 13,
+              paddingVertical: 9,
+              borderRadius: 18,
+              backgroundColor: colors.card,
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: colors.border,
+            }}
+          >
+            {group}
+          </View>
+        ))}
+      </View>
+    );
   return (
     <View>
-      {out.map((el, i) => (
+      {visibleGroups.flat().map((el, i) => (
         <View key={el.key} style={{ marginTop: i ? 10 : 0 }}>
           {el}
         </View>
@@ -2515,7 +2576,7 @@ const AssistantBody = memo(function AssistantBody({
 
 // 3 chấm nhấp nháy khi AI đang trả lời
 const ThinkingDots = memo(function ThinkingDots({ color }) {
-  const dots = useRef([0, 1, 2].map(() => new Animated.Value(0.3))).current;
+  const [dots] = useState(() => [0, 1, 2].map(() => new Animated.Value(0.3)));
   useEffect(() => {
     const loops = dots.map((d, i) =>
       Animated.loop(
@@ -2546,6 +2607,285 @@ const ThinkingDots = memo(function ThinkingDots({ color }) {
           style={[styles.thinkDot, { backgroundColor: color, opacity: d }]}
         />
       ))}
+    </View>
+  );
+});
+
+// Giống Claude: lúc mới gửi chỉ có chấm nhấp nháy (chưa có chữ). Bước "suy nghĩ" chỉ hiện khi AI THẬT SỰ nghĩ đủ lâu;
+// nghĩ thoáng qua (câu chào, câu đơn giản) thì không hiện "Đang/Đã suy nghĩ". Chỉnh ngưỡng ở đây.
+const THINK_SHOW_MS = 0; // server đã lọc bước suy nghĩ ngắn (CHAT_THINK_MIN_SEC) nên app hiện ngay, không đợi thêm
+// Gắn mốc thời gian cho từng bước ngay trên máy (t0 = lúc thấy lần đầu, t1 = lúc xong) để biết AI đã nghĩ bao lâu.
+const stampSteps = (list) =>
+  list.map((st) => {
+    const t0 = st.t0 || Date.now();
+    const t1 = st.status === "done" ? st.t1 || Date.now() : st.t1;
+    return st.t0 === t0 && st.t1 === t1 ? st : { ...st, t0, t1 };
+  });
+const stepVisible = (st, now) => {
+  // Câu đơn giản / thường: bước suy nghĩ (id "tmp-...") chỉ hiện lúc đang nghĩ, trả lời xong thì ẩn, không để "Đã suy nghĩ"
+  if (String(st.id || "").startsWith("tmp-") && st.status === "done") return false;
+  if (st.kind !== "think" || !st.t0) return true; // bước công cụ / tìm web / tin cũ không có mốc: luôn hiện
+  const end = st.status === "done" ? st.t1 || now : now;
+  return end - st.t0 >= THINK_SHOW_MS;
+};
+
+// Chi tiết của một bước. Bước "suy nghĩ" do server viết sẵn dạng chữ có ký hiệu đầu dòng:
+//   "• điều AI đang cân nhắc"  rồi kế hoạch  "✓ đã làm" / "→ đang làm" / "○ sẽ làm".
+// Bước tìm web / công cụ và tin cũ chỉ là chữ thường -> hiện nguyên như trước.
+const parseStepDetail = (summary) => {
+  const notes = [];
+  const plan = [];
+  String(summary || "")
+    .split("\n")
+    .forEach((raw) => {
+      const line = raw.trim();
+      if (!line) return;
+      const m = line.match(/^([✓→○])\s+(.*)$/);
+      if (m) plan.push({ mark: m[1], text: m[2] });
+      else if (line.startsWith("•")) notes.push(line.replace(/^•\s*/, ""));
+    });
+  return { notes, plan };
+};
+const PLAN_ICON = {
+  "✓": "checkmark-circle",
+  "→": "radio-button-on",
+  "○": "ellipse-outline",
+};
+
+const ProgressDetail = memo(function ProgressDetail({ step, colors }) {
+  const d = useMemo(() => parseStepDetail(step.summary), [step.summary]);
+  const structured =
+    step.kind === "think" && (d.notes.length > 0 || d.plan.length > 0);
+  const running = step.status === "active";
+  const wrap = {
+    borderLeftWidth: 2,
+    borderLeftColor: colors.border,
+    paddingLeft: 10,
+    marginLeft: 2,
+    marginBottom: 8,
+  };
+  const text = { color: colors.textMuted, fontSize: 12, lineHeight: 17 };
+  const label = {
+    color: colors.textMuted,
+    fontSize: 11,
+    fontWeight: "700",
+    marginTop: 4,
+    marginBottom: 2,
+  };
+  if (!structured)
+    return (
+      <View style={wrap}>
+        <Text selectable style={text}>
+          {step.summary}
+        </Text>
+      </View>
+    );
+  return (
+    <View style={wrap}>
+      {d.notes.length > 0 && (
+        <>
+          <Text style={label}>{running ? "Đang cân nhắc" : "Đã cân nhắc"}</Text>
+          {d.notes.map((t, i) => (
+            <Text key={`n${i}`} selectable style={text}>
+              {"• " + t}
+            </Text>
+          ))}
+        </>
+      )}
+      {d.plan.length > 0 && (
+        <>
+          <Text style={[label, { marginTop: d.notes.length ? 8 : 4 }]}>
+            Kế hoạch
+          </Text>
+          {d.plan.map((p, i) => {
+            const now = p.mark === "→";
+            const todo = p.mark === "○";
+            return (
+              <View
+                key={`p${i}`}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "flex-start",
+                  paddingVertical: 2,
+                }}
+              >
+                <Ionicons
+                  name={PLAN_ICON[p.mark]}
+                  size={14}
+                  color={now ? colors.primary : colors.textMuted}
+                  style={{ marginTop: 2, marginRight: 8, opacity: todo ? 0.5 : 1 }}
+                />
+                <Text
+                  selectable
+                  style={[
+                    text,
+                    {
+                      flex: 1,
+                      color: now ? colors.text : colors.textMuted,
+                      fontWeight: now ? "600" : "400",
+                      opacity: todo ? 0.75 : 1,
+                    },
+                  ]}
+                >
+                  {p.text}
+                </Text>
+              </View>
+            );
+          })}
+        </>
+      )}
+    </View>
+  );
+});
+
+// Dòng "đang nghĩ gì": MỘT tiêu đề (việc AI đang làm / "Đã suy nghĩ 12 giây"), có mũi tên. Bấm vào -> chi tiết:
+//  • chỉ có một bước (hay gặp nhất): hiện thẳng điều AI đang cân nhắc + kế hoạch;
+//  • nhiều bước (suy nghĩ + tìm web + công cụ): mỗi bước là một hàng tiêu đề, bước đang chạy tự mở sẵn, bấm hàng khác để mở.
+const ChatProgressDisclosure = memo(function ChatProgressDisclosure({
+  steps,
+  active,
+  colors,
+  bottomGap = 0,
+  durationSec,
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [openIds, setOpenIds] = useState({});
+  const [now, setNow] = useState(0);
+  useEffect(() => {
+    const initialTimer = setTimeout(() => setNow(Date.now()), 0);
+    const interval = setInterval(() => setNow(Date.now()), 1000);
+    return () => {
+      clearTimeout(initialTimer);
+      clearInterval(interval);
+    };
+  }, []);
+  const visible = (Array.isArray(steps) ? steps : []).filter((st) =>
+    stepVisible(st, now),
+  );
+  // "phase" = việc nền của server (đọc bộ nhớ, soạn câu trả lời): chỉ làm tiêu đề lúc đang chạy, không vào danh sách và biến mất khi xong
+  const list = visible.filter((st) => st.kind !== "phase");
+  if (!list.length && !active) return null;
+  const runningStep = [...visible].reverse().find((st) => st.status === "active");
+  // chấm nhấp nháy chỉ khi còn đang chờ AI (chưa có chữ trả lời); có chữ rồi thì dòng đổi thành "Đã ..."
+  const running = !!active;
+  const count = (k) => list.filter((st) => st.kind === k).length;
+  const parts = [];
+  if (count("think")) parts.push("suy nghĩ");
+  if (count("tool")) parts.push(`dùng ${count("tool")} công cụ`);
+  if (count("search")) parts.push(`tìm kiếm ${count("search")} lần`);
+  if (count("images")) parts.push("tìm ảnh");
+  const secs = durationSec >= 2 ? `${durationSec} giây` : "";
+  const doneTitle = parts.length
+    ? `Đã ${parts.join(", ")}` +
+      (secs ? (parts.length === 1 && parts[0] === "suy nghĩ" ? ` ${secs}` : ` · ${secs}`) : "")
+    : `Đã xử lý ${list.length} bước`;
+  const title = running ? runningStep?.title || "" : doneTitle;
+  const single = list.length === 1 && !!list[0].summary;
+
+  return (
+    <View style={{ marginBottom: bottomGap }}>
+      <TouchableOpacity
+        onPress={() => setExpanded((value) => !value)}
+        disabled={!list.length}
+        activeOpacity={0.7}
+        accessibilityRole="button"
+        accessibilityState={{ expanded }}
+        accessibilityLabel={
+          expanded ? "Thu gọn quá trình xử lý" : "Xem quá trình xử lý"
+        }
+        style={{ flexDirection: "row", alignItems: "center", paddingVertical: 2 }}
+      >
+        {running ? <ThinkingDots color={colors.primary} /> : null}
+        {title ? (
+          <Text
+            numberOfLines={1}
+            style={{
+              flexShrink: 1,
+              color: colors.textMuted,
+              fontSize: 13,
+              fontWeight: "600",
+              marginLeft: running ? 8 : 0,
+            }}
+          >
+            {title}
+          </Text>
+        ) : null}
+        {list.length > 0 ? (
+          <Ionicons
+            name={expanded ? "chevron-down" : "chevron-forward"}
+            size={13}
+            color={colors.textMuted}
+            style={{ marginLeft: 4 }}
+          />
+        ) : null}
+      </TouchableOpacity>
+      {expanded && single && (
+        <View style={{ marginTop: 6 }}>
+          <ProgressDetail step={list[0]} colors={colors} />
+        </View>
+      )}
+      {expanded && !single && list.length > 0 && (
+        <View style={{ marginTop: 2 }}>
+          {list.map((step, index) => {
+            const stepRunning = step.status
+              ? step.status === "active"
+              : running && index === list.length - 1;
+            const hasDetail = !!step.summary;
+            // bước đang chạy tự mở; người dùng bấm thì theo lựa chọn của họ
+            const open = hasDetail && (openIds[step.id] ?? stepRunning);
+            return (
+              <View
+                key={step.id}
+                style={{
+                  borderTopWidth: index ? StyleSheet.hairlineWidth : 0,
+                  borderTopColor: colors.border,
+                }}
+              >
+                <TouchableOpacity
+                  onPress={() =>
+                    hasDetail &&
+                    setOpenIds((cur) => ({ ...cur, [step.id]: !open }))
+                  }
+                  disabled={!hasDetail}
+                  activeOpacity={0.7}
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: !!open }}
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    paddingVertical: 6,
+                  }}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      flexShrink: 1,
+                      color: colors.textMuted,
+                      fontSize: 13,
+                    }}
+                  >
+                    {step.title}
+                  </Text>
+                  {stepRunning ? (
+                    <View style={{ marginLeft: 8 }}>
+                      <ThinkingDots color={colors.primary} />
+                    </View>
+                  ) : null}
+                  {hasDetail ? (
+                    <Ionicons
+                      name={open ? "chevron-down" : "chevron-forward"}
+                      size={14}
+                      color={colors.textMuted}
+                      style={{ marginLeft: 6 }}
+                    />
+                  ) : null}
+                </TouchableOpacity>
+                {open && <ProgressDetail step={step} colors={colors} />}
+              </View>
+            );
+          })}
+        </View>
+      )}
     </View>
   );
 });
@@ -2727,7 +3067,6 @@ const AIChatModal = memo(function AIChatModal({
         const p = JSON.parse(raw);
         setPrefs({
           model: CHAT_MODELS.some((m) => m.key === p?.model) ? p.model : "fast",
-          thinking: !!p?.thinking,
           webSearch: !!p?.webSearch,
         });
       })
@@ -3291,7 +3630,7 @@ const AIChatModal = memo(function AIChatModal({
 
   // Đọc luồng SSE từ /api/chat/stream. Ném lỗi { fallback: true } nếu máy chủ chưa có route stream -> dùng /api/chat cũ.
   const runStream = useCallback(
-    async (reqBody, signal, aid) => {
+    async (reqBody, signal, aid, startedAt) => {
       const res = await streamFetch(`${apiBase}/api/chat/stream`, {
         method: "POST",
         headers: {
@@ -3361,6 +3700,31 @@ const AIChatModal = memo(function AIChatModal({
       let buf = "";
       let finished = false;
       let agentActions = []; // >>> water_agent
+      let progressSteps = [];
+      const addProgress = (step) => {
+        if (!step) return;
+        progressSteps = stampSteps(upsertChatProgressStep(progressSteps, step));
+        if (step.kind !== "phase")
+          progressSteps = progressSteps.map((st) =>
+            st.kind === "phase" && st.status === "active"
+              ? { ...st, status: "done" }
+              : st,
+          );
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === aid
+              ? {
+                  ...m,
+                  progress: progressSteps,
+                }
+              : m,
+          ),
+        );
+      };
+      const progressParser = createChatProgressParser((step) => {
+        addProgress(step);
+        setSendLabel(step.title);
+      });
       try {
         for (;;) {
           const { value, done } = await reader.read();
@@ -3383,19 +3747,32 @@ const AIChatModal = memo(function AIChatModal({
               continue;
             }
             if (ev.t === "delta") {
-              streamTextRef.current += ev.x;
-              schedule();
+              const visible = progressParser.push(ev.x);
+              if (visible) {
+                streamTextRef.current += visible;
+                schedule();
+              }
+            } else if (ev.t === "step") {
+              addProgress(ev); // tiến trình THẬT từ server: suy nghĩ / tìm web / công cụ (cập nhật tại chỗ theo id)
+              if (ev.status !== "done" && ev.title) setSendLabel(ev.title);
             } else if (ev.t === "reset") {
               streamTextRef.current = "";
               flush();
-              setSendLabel("Đang viết câu trả lời…");
-            } else if (ev.t === "status") {
+              setSendLabel("Đang viết câu trả lời");
+            } else if (
+              ev.t === "status" &&
+              !ev.real &&
+              !progressSteps.some((st) => st.kind !== "phase")
+            ) {
+              // chỉ dùng nhãn chung chung khi server CHƯA gửi bước tiến trình cụ thể nào
               setSendLabel(
-                ev.s === "search"
-                  ? "Đang tìm kiếm web…"
-                  : ev.s === "tool"
-                    ? "Đang làm việc…"
-                    : "Đang suy nghĩ…",
+                ev.s === "think"
+                  ? "Đang suy nghĩ"
+                  : ev.s === "search"
+                    ? "Đang tra cứu…"
+                    : ev.s === "tool"
+                    ? "Đang xử lý dữ liệu…"
+                    : "Đang xử lý câu hỏi…",
               );
             } else if (ev.t === "confirm" || ev.t === "action") { // >>> water_agent
               agentActions = [...agentActions, ev];
@@ -3411,6 +3788,20 @@ const AIChatModal = memo(function AIChatModal({
               );
             } else if (ev.t === "done") {
               finished = true;
+              const durationSeconds = Math.floor(
+                (Date.now() - startedAt) / 1000,
+              );
+              const parsedReply = extractChatProgress(ev.reply);
+              progressSteps = [
+                ...(ev.progress || []),
+                ...parsedReply.steps,
+              ].reduce(upsertChatProgressStep, progressSteps);
+              progressSteps = progressSteps.map((st) =>
+                st.status === "active" ? { ...st, status: "done" } : st,
+              );
+              progressSteps = stampSteps(progressSteps).filter(
+                (st) => st.kind !== "phase",
+              );
               if (flushTimer) clearTimeout(flushTimer);
               if (ev.conversation_id) setConvId(ev.conversation_id);
               setMessages((prev) =>
@@ -3418,9 +3809,13 @@ const AIChatModal = memo(function AIChatModal({
                   m.id === aid
                     ? {
                         ...m,
-                        content: ev.reply,
+                        content: parsedReply.text,
                         streaming: false,
                         fresh: false,
+                        progressDurationSeconds: durationSeconds,
+                        progress: hasMeaningfulChatProgress(progressSteps)
+                          ? progressSteps
+                          : [],
                         note: memoNote(ev.memory_events),
                         searched: !!ev.searched,
                         truncated: !!ev.truncated,
@@ -3437,6 +3832,10 @@ const AIChatModal = memo(function AIChatModal({
           }
         }
       } finally {
+        if (!finished) {
+          const tail = progressParser.finish();
+          if (tail) streamTextRef.current += tail;
+        }
         if (flushTimer) clearTimeout(flushTimer);
       }
       if (!finished)
@@ -3512,16 +3911,8 @@ const AIChatModal = memo(function AIChatModal({
       if (sendingRef.current) return;
       sendingRef.current = true;
       setSending(true);
-      const hasFile = (history[history.length - 1]?.files || []).length > 0;
-      setSendLabel(
-        hasFile
-          ? "Đang đọc tệp…"
-          : prefs.webSearch
-            ? "Đang tìm kiếm…"
-            : prefs.thinking
-              ? "Đang suy nghĩ…"
-              : "Đang trả lời…",
-      );
+      setSendLabel("Đang trả lời…");
+      const startedAt = Date.now();
       streamTextRef.current = "";
       const ctrl = new AbortController();
       abortRef.current = ctrl;
@@ -3542,7 +3933,10 @@ const AIChatModal = memo(function AIChatModal({
         }
         const payload = recent.map((m, i) => ({
           role: m.role,
-          content: m.content,
+          content:
+            m.role === "assistant"
+              ? stripAssistantBubbleMarkers(m.content)
+              : m.content,
           attachments: (attachKeep.get(i) || []).map(
             ({ name, mime, data }) => ({ name, mime, data }),
           ),
@@ -3555,7 +3949,7 @@ const AIChatModal = memo(function AIChatModal({
           messages: payload,
           conversation_id: convIdRef.current,
           model: prefs.model,
-          thinking: prefs.thinking,
+          thinking: false, // không ép suy nghĩ sâu: server tự chọn theo độ phức tạp câu hỏi (chỉ bật true khi có nút "Suy nghĩ sâu")
           web_search: prefs.webSearch,
           agent: agentKey, // backend đổi tên + tính cách AI theo agent
           agent_name: agentName, // dự phòng: backend khớp theo tên nếu key không trùng
@@ -3569,10 +3963,16 @@ const AIChatModal = memo(function AIChatModal({
           aid = nextId();
           setMessages((prev) => [
             ...prev,
-            { id: aid, role: "assistant", content: "", streaming: true },
+            {
+              id: aid,
+              role: "assistant",
+              content: "",
+              streaming: true,
+              progressStartedAt: startedAt,
+            },
           ]);
           try {
-            await runStream(reqBody, ctrl.signal, aid);
+            await runStream(reqBody, ctrl.signal, aid, startedAt);
           } catch (e) {
             if (!e?.fallback) throw e;
             setMessages((prev) => prev.filter((m) => m.id !== aid)); // máy chủ chưa hỗ trợ stream -> chạy kiểu cũ
@@ -3585,6 +3985,9 @@ const AIChatModal = memo(function AIChatModal({
         if (aborted) {
           // Người dùng bấm Dừng: giữ phần đã viết (nếu có), bỏ bong bóng trống
           const partial = streamTextRef.current;
+          const progressDurationSeconds = Math.floor(
+            (Date.now() - startedAt) / 1000,
+          );
           setMessages((prev) =>
             prev
               .map((m) =>
@@ -3594,6 +3997,7 @@ const AIChatModal = memo(function AIChatModal({
                       content: partial || m.content,
                       streaming: false,
                       stopped: true,
+                      progressDurationSeconds,
                     }
                   : m,
               )
@@ -3784,7 +4188,6 @@ const AIChatModal = memo(function AIChatModal({
         !!item.content &&
         !item.fresh &&
         !item.streaming;
-      if (item.streaming && !item.content) return null; // chưa có chữ nào: footer hiện 3 chấm + trạng thái
       const isLastMsg = index === shown.length - 1;
       const copied = copiedId === item.id;
       const prev = shown[index - 1];
@@ -3797,6 +4200,8 @@ const AIChatModal = memo(function AIChatModal({
         !item.isError &&
         (WIDE_CONTENT.test(item.content) ||
           (mine && splitUserCode(item.content).some((b) => b.t === "code")));
+      const separateBubbles =
+        !mine && !item.isError && splitAssistantBubbles(item.content).length > 1;
       const choicesData =
         !mine && !item.isError && !item.fresh && isLastMsg && !sending && item.content
           ? extractChoices(item.content).choices
@@ -3853,13 +4258,21 @@ const AIChatModal = memo(function AIChatModal({
                     ]
                   : [
                       {
-                        backgroundColor: item.isError
-                          ? "rgba(239,68,68,0.12)"
-                          : colors.card,
-                        borderWidth: StyleSheet.hairlineWidth,
+                        backgroundColor: separateBubbles
+                          ? "transparent"
+                          : item.isError
+                            ? "rgba(239,68,68,0.12)"
+                            : colors.card,
+                        borderWidth: separateBubbles
+                          ? 0
+                          : StyleSheet.hairlineWidth,
                         borderColor: item.isError
                           ? "rgba(239,68,68,0.4)"
                           : colors.border,
+                      },
+                      separateBubbles && {
+                        paddingHorizontal: 0,
+                        paddingVertical: 0,
                       },
                       lastOfGroup && { borderBottomLeftRadius: 6 },
                       !firstOfGroup && { borderTopLeftRadius: 6 },
@@ -3912,6 +4325,18 @@ const AIChatModal = memo(function AIChatModal({
                   )}
                 </View>
               )}
+              {!mine &&
+                (item.streaming || hasMeaningfulChatProgress(item.progress)) && (
+                  <View>
+                    <ChatProgressDisclosure
+                      steps={item.progress}
+                      active={!!item.streaming && !item.content}
+                      colors={colors}
+                      bottomGap={item.content ? 8 : 0}
+                      durationSec={item.progressDurationSeconds}
+                    />
+                  </View>
+                )}
               {!!item.content &&
                 (mine && !item.isError ? (
                   <UserBody content={item.content} colors={colors} />
@@ -4251,6 +4676,7 @@ const AIChatModal = memo(function AIChatModal({
       continueReply,
       editMessage,
       runChat,
+      sendLabel,
     ],
   );
 
@@ -4452,8 +4878,8 @@ const AIChatModal = memo(function AIChatModal({
                 ListFooterComponent={
                   sending &&
                   !(
-                    shown[shown.length - 1]?.streaming &&
-                    shown[shown.length - 1]?.content
+                    shown[shown.length - 1]?.role === "assistant" &&
+                    shown[shown.length - 1]?.streaming
                   ) ? (
                     <View style={[styles.msgRow, styles.rowAi]}>
                       <Image
@@ -4473,20 +4899,26 @@ const AIChatModal = memo(function AIChatModal({
                           },
                         ]}
                       >
-                        <View
-                          style={{ flexDirection: "row", alignItems: "center" }}
-                        >
-                          <ThinkingDots color={colors.primary} />
-                          <Text
+                        {shown[shown.length - 1]?.streaming &&
+                        shown[shown.length - 1]?.progress?.length ? (
+                          <ChatProgressDisclosure
+                            steps={shown[shown.length - 1].progress}
+                            active
+                            colors={colors}
+                            startedAt={
+                              shown[shown.length - 1].progressStartedAt
+                            }
+                          />
+                        ) : (
+                          <View
                             style={{
-                              color: colors.textMuted,
-                              fontSize: 13,
-                              marginLeft: 10,
+                              flexDirection: "row",
+                              alignItems: "center",
                             }}
                           >
-                            {sendLabel}
-                          </Text>
-                        </View>
+                            <ThinkingDots color={colors.primary} />
+                          </View>
+                        )}
                       </View>
                     </View>
                   ) : null
@@ -4703,14 +5135,6 @@ const AIChatModal = memo(function AIChatModal({
                           label="Web"
                           colors={colors}
                           onClear={() => updatePrefs({ webSearch: false })}
-                        />
-                      )}
-                      {prefs.thinking && (
-                        <ModeChip
-                          icon="bulb-outline"
-                          label="Suy nghĩ sâu"
-                          colors={colors}
-                          onClear={() => updatePrefs({ thinking: false })}
                         />
                       )}
                       {prefs.model !== "fast" && (
@@ -4967,7 +5391,7 @@ const AIChatModal = memo(function AIChatModal({
                           ]}
                         >
                           Lịch sử chỉ được giữ 2 ngày, sau đó tự động xoá. Phần
-                          "Ghi nhớ" vẫn được giữ lại.
+                          &quot;Ghi nhớ&quot; vẫn được giữ lại.
                         </Text>
                       </View>
                       <SectionList

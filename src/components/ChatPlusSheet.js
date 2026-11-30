@@ -158,13 +158,6 @@ const ChatPlusSheet = memo(function ChatPlusSheet({
             sub="Tra cứu thông tin mới nhất trên mạng"
             onPress={() => onChangePrefs({ webSearch: !prefs.webSearch })}
             right={<Toggle value={prefs.webSearch} onChange={(v) => onChangePrefs({ webSearch: v })} />}
-          />
-          <Row
-            icon="bulb-outline"
-            title="Suy nghĩ sâu"
-            sub="Cân nhắc kỹ hơn trước khi trả lời (chậm hơn)"
-            onPress={() => onChangePrefs({ thinking: !prefs.thinking })}
-            right={<Toggle value={prefs.thinking} onChange={(v) => onChangePrefs({ thinking: v })} />}
             last
           />
         </Group>

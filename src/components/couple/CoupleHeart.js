@@ -26,6 +26,10 @@ import { buildWave } from "./CoupleHeartCatalog";
 import FlameStreak, { FLAME } from "./FlameStreak";
 
 const AnimatedPath = Animated.createAnimatedComponent(Path);
+const useAnimatedValue = (initialValue) => {
+  const [value] = useState(() => new Animated.Value(initialValue));
+  return value;
+};
 
 const WH = 81; // cạnh ảnh cá (vuông, không crop)
 const COLW = 84; // bề rộng cột cá
@@ -200,7 +204,7 @@ const Agent = memo(function Agent({ source, themeKey, size, flip, dim, glow, gid
 
 // Lớp sóng nước: path sin dài (w + period) trôi ngang đúng 1 chu kỳ rồi lặp -> liền mạch. Native driver (translateX).
 const Water = memo(function Water({ w, amp, period, phase = 0, base, height, color, opacity, reverse, dur, live, crest }) {
-  const t = useRef(new Animated.Value(0)).current;
+  const t = useAnimatedValue(0);
   useEffect(() => {
     if (!live) return undefined;
     const run = Animated.loop(Animated.timing(t, { toValue: 1, duration: dur, easing: Easing.linear, useNativeDriver: true }));
@@ -228,7 +232,7 @@ const Water = memo(function Water({ w, amp, period, phase = 0, base, height, col
 
 // Hạt nhỏ lặp vô hạn: bọt nước bắn (đặc, bay vòng cung) hoặc bong bóng (rỗng, nổi thẳng lên).
 const Particle = memo(function Particle({ live, x, y, dx, dy, size, dur, delay, color, ring }) {
-  const v = useRef(new Animated.Value(0)).current;
+  const v = useAnimatedValue(0);
   useEffect(() => {
     if (!live) return undefined;
     v.setValue(0);
@@ -258,7 +262,7 @@ const Particle = memo(function Particle({ live, x, y, dx, dy, size, dur, delay, 
 
 // Trái tim nhỏ bay lên giữa hai cá khi hôn nhau (lặp vô hạn, native driver)
 const KissHeart = memo(function KissHeart({ x, y, dx, dy, size, dur, delay, color }) {
-  const v = useRef(new Animated.Value(0)).current;
+  const v = useAnimatedValue(0);
   useEffect(() => {
     const run = Animated.sequence([
       Animated.delay(delay),
@@ -288,14 +292,16 @@ const KissHeart = memo(function KissHeart({ x, y, dx, dy, size, dur, delay, colo
 // Cá con: bắn ra từ chỗ hai cá vừa hôn tới vị trí của mình (spring), rồi BƠI LUNG TUNG tự do trong vùng giữa (bounds):
 // mỗi con tự chọn các điểm đến ngẫu nhiên, tốc độ riêng, nghỉ ngắn giữa các chặng, quay đầu theo hướng bơi. children = ảnh cá (hoặc chip "+N" thì wander = false)
 const Baby = memo(function Baby({ x, y, size, fromX, fromY, delay, phase, wander, minX, maxX, minY, maxY, instant, alpha = 1, lite = false, motion = 1, floor = false, crawl = 1, facesLeft = FACES_LEFT, children }) {
-  const appear = useRef(new Animated.Value(instant ? 1 : 0)).current; // instant: đã xem hoạt ảnh rồi -> hiện sẵn tại chỗ, không bắn ra lại
-  const bob = useRef(new Animated.Value(phase)).current;
-  const px = useRef(new Animated.Value(0)).current; // dịch ngang so với vị trí xếp ban đầu
-  const py = useRef(new Animated.Value(0)).current;
-  const face = useRef(new Animated.Value(Math.random() < 0.5 ? 1 : -1)).current; // scaleX: hướng mặt (lật qua 0 nên có cảm giác xoay đầu)
+  const seed = hashStr(`${x}|${y}|${size}|${fromX}|${fromY}|${delay}|${phase}`);
+  const appear = useAnimatedValue(instant ? 1 : 0); // instant: đã xem hoạt ảnh rồi -> hiện sẵn tại chỗ, không bắn ra lại
+  const bob = useAnimatedValue(phase);
+  const px = useAnimatedValue(0); // dịch ngang so với vị trí xếp ban đầu
+  const py = useAnimatedValue(0);
+  const face = useAnimatedValue(seeded(seed)() < 0.5 ? 1 : -1); // scaleX: hướng mặt (lật qua 0 nên có cảm giác xoay đầu)
   const legs = useMemo(() => {
     if (!wander) return [];
-    const rnd = (a, b) => a + Math.random() * (b - a);
+    const random = seeded(seed ^ 0x9e3779b9);
+    const rnd = (a, b) => a + random() * (b - a);
     const out = [];
     let cx = x;
     let cy = y;
@@ -308,13 +314,13 @@ const Baby = memo(function Baby({ x, y, size, fromX, fromY, delay, phase, wander
         ? y - (last ? 0 : rnd(0, 2.5) * motion)
         : last ? y : y + (rnd(minY, Math.max(minY, maxY)) - y) * motion;
       const dist = Math.hypot(tx - cx, ty - cy);
-      const speed = (floor ? rnd(12, 24) : Math.random() < 0.25 ? rnd(48, 75) : rnd(24, 40)) * crawl; // px/giây; cá bơi thỉnh thoảng phóng vọt, sinh vật đáy bò chậm
+      const speed = (floor ? rnd(12, 24) : random() < 0.25 ? rnd(48, 75) : rnd(24, 40)) * crawl; // px/giây; cá bơi thỉnh thoảng phóng vọt, sinh vật đáy bò chậm
       out.push({ dx: tx - x, dy: ty - y, dur: Math.max(900, Math.min(floor ? 9000 : 4500, (dist / speed) * 1000)), right: tx >= cx, rest: floor ? rnd(300, 1400) : rnd(0, 300) });
       cx = tx;
       cy = ty;
     }
     return out;
-  }, [wander, lite, motion, floor, crawl, x, y, minX, maxX, minY, maxY]);
+  }, [wander, lite, motion, floor, crawl, x, y, minX, maxX, minY, maxY, seed]);
   useEffect(() => {
     const swim = legs.length
       ? Animated.loop(Animated.sequence(legs.flatMap((l) => [
@@ -367,7 +373,7 @@ const Baby = memo(function Baby({ x, y, size, fromX, fromY, delay, phase, wander
 
 // Ngôi sao lấp lánh quanh cặp đôi khi hoàn thành (lặp vô hạn, native driver)
 const Twinkle = memo(function Twinkle({ x, y, size, dur, delay, color }) {
-  const v = useRef(new Animated.Value(0)).current;
+  const v = useAnimatedValue(0);
   useEffect(() => {
     const run = Animated.sequence([
       Animated.delay(delay),
@@ -546,27 +552,27 @@ const CoupleHeart = memo(function CoupleHeart({
   const travelMax = travelBase + START_BACK; // quãng cá bơi thật sự khi progress 0 -> 1 (cá xuất phát lùi START_BACK)
 
   // ── giá trị animation ──
-  const beatT = useRef(new Animated.Value(0)).current; // 0..1 theo nhịp tim (native loop)
-  const bobL = useRef(new Animated.Value(0)).current; // cá nhấp nhô
-  const bobR = useRef(new Animated.Value(0.5)).current;
-  const travel = useRef(new Animated.Value(0)).current; // xung sáng chạy dọc sóng (JS)
-  const left = useRef(new Animated.Value(0)).current; // tiến độ (spring)
-  const right = useRef(new Animated.Value(0)).current;
-  const rise = useRef(new Animated.Value(0)).current; // ngọn lửa bay lên trên đầu hai cá
-  const kiss = useRef(new Animated.Value(0)).current; // hai cá xích lại hôn nhau
-  const apart = useRef(new Animated.Value(0)).current; // hai cá bơi ra xa hai bên sau khi hôn
-  const ting = useRef(new Animated.Value(0)).current; // ngọn lửa nảy lên một nhịp "ting" báo hoàn thành
-  const waveOp = useRef(new Animated.Value(1)).current; // độ đậm cảnh nước (giờ giữ nguyên vì cá không biến mất)
-  const heartPop = useRef(new Animated.Value(1)).current;
-  const heartOp = useRef(new Animated.Value(1)).current;
-  const flash = useRef(new Animated.Value(0)).current;
-  const ring1 = useRef(new Animated.Value(0)).current;
-  const ring2 = useRef(new Animated.Value(0)).current;
-  const burst = useRef(new Animated.Value(0)).current;
-  const flameIn = useRef(new Animated.Value(0)).current;
-  const flick = useRef(new Animated.Value(0)).current; // ngọn lửa bập bùng (loop 0..1)
-  const mineOp = useRef(new Animated.Value(hideMine ? 0 : 1)).current; // độ hiện của ảnh cá "Bạn"
-  const mineScale = useRef(new Animated.Value(hideMine ? FAB / WH : 1)).current; // cỡ cá "Bạn": bằng cỡ nút AI lúc mới hiện, lớn dần sau khi nút đã mờ
+  const beatT = useAnimatedValue(0); // 0..1 theo nhịp tim (native loop)
+  const bobL = useAnimatedValue(0); // cá nhấp nhô
+  const bobR = useAnimatedValue(0.5);
+  const travel = useAnimatedValue(0); // xung sáng chạy dọc sóng (JS)
+  const left = useAnimatedValue(0); // tiến độ (spring)
+  const right = useAnimatedValue(0);
+  const rise = useAnimatedValue(0); // ngọn lửa bay lên trên đầu hai cá
+  const kiss = useAnimatedValue(0); // hai cá xích lại hôn nhau
+  const apart = useAnimatedValue(0); // hai cá bơi ra xa hai bên sau khi hôn
+  const ting = useAnimatedValue(0); // ngọn lửa nảy lên một nhịp "ting" báo hoàn thành
+  const waveOp = useAnimatedValue(1); // độ đậm cảnh nước (giờ giữ nguyên vì cá không biến mất)
+  const heartPop = useAnimatedValue(1);
+  const heartOp = useAnimatedValue(1);
+  const flash = useAnimatedValue(0);
+  const ring1 = useAnimatedValue(0);
+  const ring2 = useAnimatedValue(0);
+  const burst = useAnimatedValue(0);
+  const flameIn = useAnimatedValue(0);
+  const flick = useAnimatedValue(0); // ngọn lửa bập bùng (loop 0..1)
+  const mineOp = useAnimatedValue(hideMine ? 0 : 1); // độ hiện của ảnh cá "Bạn"
+  const mineScale = useAnimatedValue(hideMine ? FAB / WH : 1); // cỡ cá "Bạn": bằng cỡ nút AI lúc mới hiện, lớn dần sau khi nút đã mờ
   const shown = useRef(false);
   const seq = useRef(null);
   const timers = useRef([]);
@@ -651,9 +657,11 @@ const CoupleHeart = memo(function CoupleHeart({
       [rise, kiss, apart, ting, flameIn, burst, flash, ring1, ring2].forEach((v) => v.setValue(0));
       heartOp.setValue(1);
       heartPop.setValue(1);
-      setKissOn(false);
-      setBabyOn(false);
-      return undefined;
+      const frame = requestAnimationFrame(() => {
+        setKissOn(false);
+        setBabyOn(false);
+      });
+      return () => cancelAnimationFrame(frame);
     }
     if (shown.current) return undefined;
     shown.current = true;
@@ -665,9 +673,11 @@ const CoupleHeart = memo(function CoupleHeart({
       heartOp.setValue(0);
       flameIn.setValue(1);
       burst.setValue(1);
-      setKissOn(true);
-      setBabyOn(true);
-      return undefined;
+      const frame = requestAnimationFrame(() => {
+        setKissOn(true);
+        setBabyOn(true);
+      });
+      return () => cancelAnimationFrame(frame);
     }
     const after = (ms, a) => Animated.sequence([Animated.delay(ms), a]);
     const t = (v, to, duration, ease, delay = 0) =>
