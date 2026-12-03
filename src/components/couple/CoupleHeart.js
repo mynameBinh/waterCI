@@ -102,7 +102,7 @@ const KIND_BY_KEY = Object.fromEntries(BABY_KINDS.map((k) => [k.key, k]));
 // khi lớp trước đầy thì cá cũ hơn lùi dần ra lớp sau: nhỏ hơn, phủ đen hơn, bơi cao hơn (xa hơn) -> có chiều sâu mà vẫn đủ số lượng.
 //   size/shade/alpha: cỡ, mức phủ đen và opacity; rows: số hàng chỗ xuất hiện; step: bước ngang; y0/dy: chỗ xuất hiện; down: nhấc đáy vùng bơi lên bấy nhiêu px (xa hơn = nông hơn)
 //   lite: lớp xa ít chặng bơi, không nhún; motion: hệ số giới hạn quãng bơi
-const MAX_BABIES = 120; // số cá con tối đa thật sự vẽ (chuỗi dài hơn thì vẽ 60 con mới nhất) — tăng được nhưng sẽ nặng máy hơn
+const MAX_BABIES = 40; // số cá con tối đa thật sự vẽ (chuỗi dài hơn thì chỉ vẽ 40 con MỚI nhất, con cũ nhất không vẽ nữa; số chuỗi vẫn đếm đủ). Mỗi con = vài ảnh + animation riêng nên đừng đặt quá ~60 kẻo lag máy yếu
 const BABY_TIERS = [
   { size: BABY, shade: 0, alpha: 1, motion: 1, cap: 7, rows: 2, step: BABY_STEP, y0: LINE_Y + 12, dy: 28, minY: BABY_MIN_Y, down: 0, lite: false },
   { size: 19, shade: 0.2, alpha: 0.84, motion: 0.85, cap: 12, rows: 2, step: 24, y0: LINE_Y + 6, dy: 20, minY: BABY_MIN_Y, down: 4, lite: true },
@@ -142,6 +142,9 @@ const MOODS = {
   happy: { bpm: 92, amp: 1.2, line: 1 },
 };
 const clamp01 = (v) => Math.max(0, Math.min(1, v || 0));
+// Nhớ chỗ hai cá đã đứng lần trước (biến cấp module nên sống qua unmount/mount khi đổi tab). Mount lại thì cá đứng sẵn đúng chỗ,
+// không còn xuất phát từ 0 rồi chờ dữ liệu/spring mới "giựt" lên đúng tiến độ.
+const lastProgress = { left: 0, right: 0 };
 
 // Tâm con cá "Bạn" so với góc trên-trái của vùng `row` (rộng w) ứng với tiến độ `progress` -> nơi nút AI nổi vào "ngồi".
 export const coupleSeat = (w, progress) => {
@@ -536,13 +539,14 @@ const CoupleHeart = memo(function CoupleHeart({
   const cfg = MOODS[mood] || MOODS.flat;
   const active = mood !== "flat";
   const showFlame = bothDone && streak > 0;
+  const settled = showFlame && !celebrate; // đã xem hoạt ảnh "bùm" rồi: dựng thẳng trạng thái cuối ngay từ khung hình đầu (không chớp tim/cá)
   // Cá bên trái phải bị lật nếu ảnh gốc nhìn sang trái (để nhìn vào giữa); cá bên phải thì giữ nguyên
   const flipLeft = mirrorPartner && FACES_LEFT;
   const flipRight = mirrorPartner && !FACES_LEFT;
 
   const [w, setW] = useState(0);
-  const [kissOn, setKissOn] = useState(false); // hai cá đã hôn -> bật tim nhỏ bay lên + sao lấp lánh
-  const [babyOn, setBabyOn] = useState(false); // hai cá đã tách ra -> cá con hiện ở giữa
+  const [kissOn, setKissOn] = useState(settled); // hai cá đã hôn -> bật tim nhỏ bay lên + sao lấp lánh
+  const [babyOn, setBabyOn] = useState(settled); // hai cá đã tách ra -> cá con hiện ở giữa
   const live = true; // cá vẫn ở lại trên màn hình sau khi "bùm" nên các loop luôn chạy
 
   const k = waveStyle === "love" ? 0.85 : 0.62;
@@ -556,20 +560,21 @@ const CoupleHeart = memo(function CoupleHeart({
   const bobL = useAnimatedValue(0); // cá nhấp nhô
   const bobR = useAnimatedValue(0.5);
   const travel = useAnimatedValue(0); // xung sáng chạy dọc sóng (JS)
-  const left = useAnimatedValue(0); // tiến độ (spring)
-  const right = useAnimatedValue(0);
-  const rise = useAnimatedValue(0); // ngọn lửa bay lên trên đầu hai cá
+  // tiến độ (spring). Giá trị KHỞI TẠO = đúng chỗ cá phải đứng: ưu tiên props; props còn 0 (dữ liệu chưa tải xong) thì dùng chỗ đã nhớ lần trước.
+  const left = useAnimatedValue(showFlame ? 1 : myProgress > 0 ? clamp01(myProgress) : lastProgress.left);
+  const right = useAnimatedValue(showFlame ? 1 : partnerProgress > 0 ? clamp01(partnerProgress) : lastProgress.right);
+  const rise = useAnimatedValue(settled ? 1 : 0); // ngọn lửa bay lên trên đầu hai cá
   const kiss = useAnimatedValue(0); // hai cá xích lại hôn nhau
-  const apart = useAnimatedValue(0); // hai cá bơi ra xa hai bên sau khi hôn
+  const apart = useAnimatedValue(settled ? 1 : 0); // hai cá bơi ra xa hai bên sau khi hôn
   const ting = useAnimatedValue(0); // ngọn lửa nảy lên một nhịp "ting" báo hoàn thành
   const waveOp = useAnimatedValue(1); // độ đậm cảnh nước (giờ giữ nguyên vì cá không biến mất)
   const heartPop = useAnimatedValue(1);
-  const heartOp = useAnimatedValue(1);
+  const heartOp = useAnimatedValue(settled ? 0 : 1);
   const flash = useAnimatedValue(0);
   const ring1 = useAnimatedValue(0);
   const ring2 = useAnimatedValue(0);
-  const burst = useAnimatedValue(0);
-  const flameIn = useAnimatedValue(0);
+  const burst = useAnimatedValue(settled ? 1 : 0);
+  const flameIn = useAnimatedValue(settled ? 1 : 0);
   const flick = useAnimatedValue(0); // ngọn lửa bập bùng (loop 0..1)
   const mineOp = useAnimatedValue(hideMine ? 0 : 1); // độ hiện của ảnh cá "Bạn"
   const mineScale = useAnimatedValue(hideMine ? FAB / WH : 1); // cỡ cá "Bạn": bằng cỡ nút AI lúc mới hiện, lớn dần sau khi nút đã mờ
@@ -640,6 +645,10 @@ const CoupleHeart = memo(function CoupleHeart({
   // cá bơi lại gần tim theo tiến độ (khi có chuỗi + cả hai xong thì ép về 1 để lao vào tim đúng chỗ)
   useEffect(() => {
     const go = (v, to) => Animated.spring(v, { toValue: clamp01(to), friction: 9, tension: 55, useNativeDriver: true }).start();
+    if (!showFlame) {
+      lastProgress.left = clamp01(myProgress);
+      lastProgress.right = clamp01(partnerProgress);
+    }
     go(left, showFlame ? 1 : myProgress);
     go(right, showFlame ? 1 : partnerProgress);
   }, [myProgress, partnerProgress, showFlame, left, right]);
