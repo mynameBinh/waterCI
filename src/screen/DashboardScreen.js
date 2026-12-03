@@ -127,8 +127,8 @@ const sameJSON = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
 // ngay khi tab bị ẩn. Nhờ vậy lúc tab hiện ra nó đã sẵn ở opacity 0 -> không còn
 // frame nào hiện tab ở vị trí cuối rồi mới nhảy xuống (nguyên nhân gây giật).
 function TabPane({ active, hiddenStyle = styles.hiddenTab, children, ...rest }) {
-  const fade = useRef(new Animated.Value(0)).current;
-  const slide = useRef(new Animated.Value(10)).current;
+  const fade = useAnimatedValue(0);
+  const slide = useAnimatedValue(10);
 
   useEffect(() => {
     fade.stopAnimation();
