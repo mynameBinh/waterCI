@@ -43,6 +43,13 @@
     "plugins": [
       "expo-router",
       [
+        "@config-plugins/react-native-webrtc",
+        {
+          "cameraPermission": "Ứng dụng không dùng camera.",
+          "microphonePermission": "Ứng dụng cần micro để thực hiện cuộc gọi thoại giữa hai người trong cặp đôi."
+        }
+      ],
+      [
         "expo-splash-screen",
         {
           "backgroundColor": "#f8f7f6",

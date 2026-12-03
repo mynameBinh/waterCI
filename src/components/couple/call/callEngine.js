@@ -5,7 +5,7 @@
 // Tiết kiệm pin / nóng máy (khớp integrations/calls/CLIENT.md ở backend):
 //   • chỉ âm thanh, Opus ~24 kbps + DTX + gói 20 ms (lấy từ /api/call/config), ICE KHÔNG trickle
 //   • state chỉ đổi khi chuyển trạng thái / bật tắt mic-loa: KHÔNG có timer cập nhật mỗi giây, KHÔNG getStats()
-//   • WebSocket đóng khi xuống nền nếu rảnh; chỉ ping một lần lúc quay lại foreground trong cuộc gọi
+//   • WebSocket đóng khi xuống nền nếu rảnh; trong cuộc gọi: ping 25 s/lần (heartbeat) + ping lúc quay lại foreground
 //   • kết thúc là dọn sạch: pc.close(), dừng track, InCallManager.stop(), xoá mọi timer
 // =============================================================================
 
@@ -19,7 +19,9 @@ const CONNECT_TIMEOUT_MS = 30000; // nghe máy rồi mà không nối được �
 const DISCONNECT_GRACE_MS = 30000; // chờ ICE và signaling khôi phục sau khi đổi mạng / app về foreground
 const WS_READY_MS = 6000;
 const PONG_TIMEOUT_MS = 5000;
-const ENDED_SHOW_MS = 1400; // hiện chữ "Đã kết thúc..." rồi về idle
+const HEARTBEAT_MS = 25000; // ping định kỳ trong cuộc gọi để proxy/server không đóng WebSocket rảnh khi app ở nền
+const HEARTBEAT_PONG_MS = 10000;
+const ENDED_SHOW_MS = 5000; // hiện chữ "Đã kết thúc..." rồi về idle
 const RING_HAPTIC_MS = 1600;
 
 export const IDLE = { phase: "idle", partner: "", muted: false, speaker: false, startedAt: 0, note: "" };
@@ -167,6 +169,12 @@ export class CallEngine {
   }
 
   onAppForeground() {
+    // Timer disconnect có thể bị iOS đóng băng lúc app ngủ rồi bắn ngay khi thức dậy -> cho ICE một lượt chờ mới.
+    if (this.state.phase === "active" && this.pc && this.pc.connectionState === "disconnected") {
+      const gen = this.gen;
+      clearTimeout(this._t.disc);
+      this._t.disc = setTimeout(() => gen === this.gen && this._finish(this._why("Mất kết nối: ICE disconnected quá hạn"), "end"), DISCONNECT_GRACE_MS);
+    }
     if (!this.wanted) return;
     if (this.state.phase !== "active") {
       if (!this.ws) this.connect();
@@ -291,7 +299,7 @@ export class CallEngine {
       case "cancelled": this._finish("Cuộc gọi đã huỷ"); break;
       case "noanswer": this._finish("Không có người nghe máy"); break;
       case "busy": this._finish("Người kia đang bận"); break;
-      case "ended": this._finish("Đã kết thúc"); break;
+      case "ended": this._finish(this._why(m.why ? `Đã kết thúc: server ${m.why}` : "Đã kết thúc: bên kia ngắt")); break;
       case "err": this._finish(m.m === "not_linked" ? "Chưa liên kết cặp đôi" : m.m === "rate" ? "Gọi liên tục quá nhanh, thử lại sau" : "Có lỗi, thử lại nhé"); break;
       case "peer_off": if (ph === "active") this._set({ note: "Người kia mất kết nối…" }); break;
       case "peer_on": if (ph === "active") this._set({ note: "" }); break;
@@ -407,12 +415,30 @@ export class CallEngine {
       clearTimeout(this._t.disc);
       if (this.state.phase !== "active") this._set({ phase: "active", startedAt: Date.now(), note: "" });
       this._capBitrate();
+      this._startHeartbeat();
     } else if (s === "disconnected") {
       clearTimeout(this._t.disc);
-      this._t.disc = setTimeout(() => gen === this.gen && this._finish("Mất kết nối", "end"), DISCONNECT_GRACE_MS);
+      this._t.disc = setTimeout(() => gen === this.gen && this._finish(this._why("Mất kết nối: ICE disconnected quá hạn"), "end"), DISCONNECT_GRACE_MS);
     } else if (s === "failed" || s === "closed") {
-      this._finish("Mất kết nối", "end");
+      this._finish(this._why(`Mất kết nối: ICE ${s}`), "end");
     }
+  }
+
+  // Heartbeat trong cuộc gọi: giữ WebSocket signaling sống khi app ở nền / màn hình tắt.
+  // Không có pong -> đóng ws để _onWsClosed tự nối lại (cuộc gọi vẫn giữ vì âm thanh đi máy-sang-máy).
+  _startHeartbeat() {
+    clearInterval(this._t.hb);
+    this._t.hb = setInterval(() => {
+      if (this.state.phase !== "active") return;
+      const ws = this.ws;
+      if (!ws || ws.readyState !== 1 || !this.wsReady) return;
+      if (!this._send({ t: "ping" })) return;
+      if (this._t.pong) return; // đang chờ pong của lần trước
+      this._t.pong = setTimeout(() => {
+        this._t.pong = null;
+        if (this.ws === ws && this.wsReady) ws.close();
+      }, HEARTBEAT_PONG_MS);
+    }, HEARTBEAT_MS);
   }
 
   _capBitrate() {
@@ -452,6 +478,12 @@ export class CallEngine {
     this._set({ ...IDLE, phase: "ended", note });
     clearTimeout(this._t.end);
     this._t.end = setTimeout(() => { delete this._t.end; this._set({ ...IDLE }); }, ENDED_SHOW_MS);
+  }
+
+  // Gắn lý do + số giây đã nói vào dòng chữ kết thúc để biết chính xác vì sao cuộc gọi dừng.
+  _why(txt) {
+    const t0 = this.state.startedAt;
+    return t0 ? `${txt} (${Math.round((Date.now() - t0) / 1000)}s)` : txt;
   }
 
   _finish(note, sendType, silent = false) {

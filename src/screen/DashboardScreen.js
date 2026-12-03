@@ -122,6 +122,41 @@ const CONTAINER_HEIGHT = { glass: 135, mug: 120, thermos: 170, bottle: 200 };
 // đồng bộ (đặt lại lịch nhắc, widget...) dù dữ liệu y hệt.
 const sameJSON = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
 
+// ─── TabPane: khung 1 tab + hiệu ứng fade/trượt khi tab được chọn ─────────────
+// Mỗi tab có animated value RIÊNG và được đặt về trạng thái "trong suốt, lệch 10px"
+// ngay khi tab bị ẩn. Nhờ vậy lúc tab hiện ra nó đã sẵn ở opacity 0 -> không còn
+// frame nào hiện tab ở vị trí cuối rồi mới nhảy xuống (nguyên nhân gây giật).
+function TabPane({ active, hiddenStyle = styles.hiddenTab, children, ...rest }) {
+  const fade = useRef(new Animated.Value(0)).current;
+  const slide = useRef(new Animated.Value(10)).current;
+
+  useEffect(() => {
+    fade.stopAnimation();
+    slide.stopAnimation();
+    if (active) {
+      Animated.parallel([
+        Animated.timing(fade, { toValue: 1, duration: 220, useNativeDriver: true }),
+        Animated.timing(slide, { toValue: 0, duration: 220, useNativeDriver: true }),
+      ]).start();
+    } else {
+      fade.setValue(0);
+      slide.setValue(10);
+    }
+  }, [active, fade, slide]);
+
+  return (
+    <Animated.View
+      {...rest}
+      style={[
+        { flex: 1, opacity: fade, transform: [{ translateY: slide }] },
+        !active && hiddenStyle,
+      ]}
+    >
+      {children}
+    </Animated.View>
+  );
+}
+
 // ─── Component ───────────────────────────────────────────────────────────────
 export default function DashboardScreen({ token, onLogout }) {
   const { colors, accentKey, aiThemeKey } = useTheme();
@@ -155,9 +190,7 @@ export default function DashboardScreen({ token, onLogout }) {
   // ── State ─────────────────────────────────────────────────────────────────
   const [activeTab, setActiveTab] = useState("home");
   const [coupleSync, setCoupleSync] = useState(0); // tăng mỗi lần check-in thành công -> tab Cặp đôi tải lại tiến độ của hai người
-  // ── Hiệu ứng chuyển tab: fade + trượt nhẹ mỗi khi activeTab đổi ──────────
-  const tabFadeAnim = useAnimatedValue(1);
-  const tabSlideAnim = useAnimatedValue(0);
+  // Hiệu ứng chuyển tab (fade + trượt nhẹ) nằm trong <TabPane> — mỗi tab có animated value riêng.
   const [currentWater, setCurrentWater] = useState(0);
   const [goalMl, setGoalMl] = useState(1800);
   const [memberTier, setMemberTier] = useState("Thành viên");
@@ -1480,23 +1513,6 @@ export default function DashboardScreen({ token, onLogout }) {
     ],
   );
 
-  useEffect(() => {
-    tabFadeAnim.setValue(0);
-    tabSlideAnim.setValue(10);
-    Animated.parallel([
-      Animated.timing(tabFadeAnim, {
-        toValue: 1,
-        duration: 220,
-        useNativeDriver: true,
-      }),
-      Animated.timing(tabSlideAnim, {
-        toValue: 0,
-        duration: 220,
-        useNativeDriver: true,
-      }),
-    ]).start();
-  }, [activeTab]);
-
   // ── Dock width ────────────────────────────────────────────────────────────
   // iOS: giữ nguyên 280/320 cố định như cũ.
   // Android: giới hạn theo screenWidth vì màn hình hẹp (~320-340dp, phổ biến
@@ -1520,44 +1536,17 @@ export default function DashboardScreen({ token, onLogout }) {
         }}
       >
         {/* ── HOME TAB ── */}
-        <Animated.View
-          style={[
-            {
-              flex: 1,
-              opacity: tabFadeAnim,
-              transform: [{ translateY: tabSlideAnim }],
-            },
-            activeTab !== "home" && styles.hiddenTab,
-          ]}
-        >
+        <TabPane active={activeTab === "home"}>
           {homeContent}
-        </Animated.View>
+        </TabPane>
 
         {/* ── MỤC TIÊU TAB ── */}
-        <Animated.View
-          style={[
-            {
-              flex: 1,
-              opacity: tabFadeAnim,
-              transform: [{ translateY: tabSlideAnim }],
-            },
-            activeTab !== "task" && styles.hiddenTab,
-          ]}
-        >
+        <TabPane active={activeTab === "task"}>
           {taskContent}
-        </Animated.View>
+        </TabPane>
 
         {/* ── GIFTS TAB ── */}
-        <Animated.View
-          style={[
-            {
-              flex: 1,
-              opacity: tabFadeAnim,
-              transform: [{ translateY: tabSlideAnim }],
-            },
-            activeTab !== "gifts" && styles.hiddenTab,
-          ]}
-        >
+        <TabPane active={activeTab === "gifts"}>
           <RoadmapTab
             active={activeTab === "gifts"}
             streak={streak}
@@ -1566,20 +1555,11 @@ export default function DashboardScreen({ token, onLogout }) {
             setSelectedGiftModal={setSelectedGiftModal}
             roadmapContent={roadmapContentStyle}
           />
-        </Animated.View>
+        </TabPane>
 
         {/* ── THEO DÕI TAB ── */}
         {userRole === "embe" && (
-          <Animated.View
-            style={[
-              {
-                flex: 1,
-                opacity: tabFadeAnim,
-                transform: [{ translateY: tabSlideAnim }],
-              },
-              activeTab !== "theodoi" && styles.hiddenTab,
-            ]}
-          >
+          <TabPane active={activeTab === "theodoi"}>
             <TouchableOpacity
               onPress={() => setActiveTab("couple")}
               activeOpacity={0.7}
@@ -1598,24 +1578,18 @@ export default function DashboardScreen({ token, onLogout }) {
             {activeTab === "theodoi" && (
               <EdgeSwipeDismiss onDismiss={closeTheoDoi} />
             )}
-          </Animated.View>
+          </TabPane>
         )}
 
         {/* ── CẶP ĐÔI TAB ── */}
-        <Animated.View
+        <TabPane
           // Giống tab Tôi cũ: KHÔNG dùng display:none khi ẩn, giữ layout (trong suốt, không chạm được) để ảnh nền/cá được dựng sẵn
           // và đo được ghế ngay -> mở tab là nút AI bay vào luôn.
+          active={coupleActive}
+          hiddenStyle={styles.hiddenTabKeepLayout}
           pointerEvents={coupleActive ? "auto" : "none"}
           importantForAccessibility={coupleActive ? "auto" : "no-hide-descendants"}
           accessibilityElementsHidden={!coupleActive}
-          style={[
-            {
-              flex: 1,
-              opacity: tabFadeAnim,
-              transform: [{ translateY: tabSlideAnim }],
-            },
-            !coupleActive && styles.hiddenTabKeepLayout,
-          ]}
         >
           <CoupleTab
             username={username}
@@ -1630,21 +1604,12 @@ export default function DashboardScreen({ token, onLogout }) {
             coupleCall={coupleCall}
             bottomPad={IS_ANDROID ? dockClearance + 30 : 110}
           />
-        </Animated.View>
+        </TabPane>
 
         {/* ── PROFILE TAB ── */}
-        <Animated.View
-          style={[
-            {
-              flex: 1,
-              opacity: tabFadeAnim,
-              transform: [{ translateY: tabSlideAnim }],
-            },
-            activeTab !== "profile" && styles.hiddenTab,
-          ]}
-        >
+        <TabPane active={activeTab === "profile"}>
           {profileTab}
-        </Animated.View>
+        </TabPane>
       </View>
 
       {/* ── KHUNG CHAT AI ── */}
