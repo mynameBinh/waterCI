@@ -73,6 +73,8 @@ jobs:
       - name: Check Expo dependencies (non-blocking)
         run: npx expo-doctor@latest || true
 
+      # Gợi ý: chạy lệnh này trên máy bạn một lần, commit package.json + lockfile rồi bỏ bước này
+      # để các lần build ra cùng một bộ phụ thuộc.
       - name: Fix Expo Dependencies Mismatch
         run: npx expo install --fix
 
@@ -82,9 +84,29 @@ jobs:
         if: ${{ github.event.inputs.prebuild != 'false' }}
         run: npx expo prebuild --platform ios --clean --no-install
 
+      # Cache để giảm số lần phải tải qua mạng (cdn.cocoapods.org, repo.reactnative.dev).
+      # Khoá theo lockfile JS vì ios/Podfile.lock bị xoá mỗi lần prebuild --clean.
+      - name: Cache CocoaPods / React Native artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cocoapods
+            ~/Library/Caches/CocoaPods
+            ~/Library/Caches/ReactNative
+          key: pods-${{ runner.os }}-${{ hashFiles('package-lock.json', 'yarn.lock') }}
+          restore-keys: |
+            pods-${{ runner.os }}-
+
+      # Thử lại tối đa 3 lần phòng khi runner mất kết nối thoáng qua tới CDN
       - name: Install Cocoapods
         working-directory: ios
-        run: pod install
+        run: |
+          for i in 1 2 3; do
+            pod install && exit 0
+            echo "pod install lỗi, thử lại lần $i sau 20s..."
+            sleep 20
+          done
+          exit 1
 
       - name: Build Xcode Project (Unsigned)
         working-directory: ios
