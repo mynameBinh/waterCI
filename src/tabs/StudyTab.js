@@ -73,6 +73,8 @@ const fixAnswer = (w) => {
 };
 const PREFETCH = new Map(); // bộ từ hôm nay đã tải sẵn: key -> { promise, at } (lấy ra là xoá: tiến độ đổi sau mỗi phiên)
 const PREFETCH_TTL = 10 * 60 * 1000;
+const TODAY_POLL_MS = 2500; // bộ từ đang ra ở server: mấy giây hỏi lại một lần
+const TODAY_WAIT_MS = 4 * 60 * 1000; // chờ tối đa chừng này rồi báo lỗi
 const localDay = () => {
   const d = new Date(Date.now() + 7 * 3600 * 1000); // ngày theo giờ VN, khớp với backend
   return d.toISOString().slice(0, 10);
@@ -1009,6 +1011,7 @@ function FlashcardReview({ words, lang, colors, onFinish, reduceMotion, browse, 
                 {!!w.example && (
                   <View style={[styles.cardExample, { borderTopColor: A.rule }]}>
                     <Text style={styles.cardExampleText}>{w.example}</Text>
+                    {!!w.example_phonetic && <Text style={styles.cardExampleRead}>{w.example_phonetic}</Text>}
                     {!!w.example_vi && <Text style={styles.cardExampleVi}>{w.example_vi}</Text>}
                   </View>
                 )}
@@ -1316,8 +1319,27 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey }) {
   // ── Bộ từ hôm nay đã có sẵn trên server (AI ra từ trước 00:00). Vẫn tải trước khi mở sổ từ để chạm thẻ là vào học ngay;
   //    ngôn ngữ vừa thêm thì lần tải này cũng là lúc server cho AI ra bộ đầu tiên.
   const ckey = useCallback((language) => `${cacheKey}|${language}|${localDay()}`, [cacheKey]);
+  // Bộ từ chưa có thì server cho AI ra ở luồng nền và trả ngay {pending}; app hỏi lại vài giây một lần bằng request ngắn
+  // (một request chờ AI vài phút sẽ bị iOS / mạng cắt giữa chừng). Mất mạng thoáng qua thì thử lại, không báo lỗi ngay.
   const fetchToday = useCallback(
-    (language) => api(`/api/study/vocab/today?language=${encodeURIComponent(language)}`),
+    async (language) => {
+      const url = `/api/study/vocab/today?language=${encodeURIComponent(language)}&nowait=1`;
+      const until = Date.now() + TODAY_WAIT_MS;
+      let netFails = 0;
+      for (;;) {
+        let r;
+        try {
+          r = await api(url);
+          netFails = 0;
+        } catch (e) {
+          // lỗi có lời từ server (vd AI ra hỏng) -> báo luôn; lỗi mạng -> thử lại vài lần
+          if (!/network|fetch|timed? ?out/i.test(String(e?.message)) || ++netFails > 3) throw e;
+        }
+        if (r && !r.pending) return r;
+        if (Date.now() > until) throw new Error("AI đang bận, bộ từ hôm nay chưa xong. Bạn thử lại sau ít phút nhé.");
+        await new Promise((ok) => setTimeout(ok, TODAY_POLL_MS));
+      }
+    },
     [api],
   );
   const prefetch = useCallback(
@@ -1536,26 +1558,40 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey }) {
         text: "Bỏ ngôn ngữ này",
         style: "destructive",
         onPress: () =>
-          Alert.alert(`Bỏ ${c.name.toLowerCase()}?`, "Các từ đã thuộc vẫn được giữ, thêm lại là thấy.", [
-            { text: "Giữ lại", style: "cancel" },
-            {
-              text: "Bỏ",
-              style: "destructive",
-              onPress: async () => {
-                try {
-                  await api(`/api/study/languages/${item.language}`, { method: "DELETE" });
+          Alert.alert(
+            `Bỏ ${c.name.toLowerCase()}?`,
+            "Xoá hết từ đã học, lịch ôn, bộ từ và kho từ từ file của ngôn ngữ này. Không khôi phục được.",
+            [
+              { text: "Giữ lại", style: "cancel" },
+              {
+                text: "Xoá",
+                style: "destructive",
+                onPress: () => {
+                  // Xoá trên màn hình ngay, server xoá sau; lỗi thì tải lại danh sách cho đúng
+                  const left = data.languages.filter((l) => l.language !== item.language);
+                  const next = { ...data, languages: left };
+                  setData(next);
+                  onLanguages?.(next);
                   dropPrefetch(item.language);
-                } catch (e) {
-                  setErr(e.message);
-                }
-                const d = await load(true);
-                if (d && !d.languages.length) {
-                  setSetup({ initial: null });
-                  setView("setup");
-                }
+                  if (!left.length) {
+                    setSetup({ initial: null });
+                    setView("setup");
+                  }
+                  api(`/api/study/languages/${item.language}`, { method: "DELETE" })
+                    .then(() => load(true))
+                    .catch((e) => {
+                      setErr(e.message);
+                      load(true).then((d) => {
+                        if (d?.languages.length) {
+                          setSetup(null);
+                          setView("home");
+                        }
+                      });
+                    });
+                },
               },
-            },
-          ]),
+            ],
+          ),
       },
       { text: "Đóng", style: "cancel" },
     ]);
@@ -1721,11 +1757,16 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey }) {
         onComplete={session.kind !== "review" ? onPlayComplete : undefined}
         renderNote={(w, correct) =>
           correct ? (
-            // Đúng: Hán Việt / gốc từ -> Dịch -> ví dụ kèm tiếng Việt
+            // Đúng: Hán Việt / gốc từ -> Phiên âm -> Dịch -> ví dụ kèm phiên âm và tiếng Việt
             <>
               {!!w.origin && (
                 <InfoRow label={originLabel(session.lang.language)} color={colors.text} labelColor={colors.textMuted}>
                   {fmtOrigin(session.lang.language, w.origin)}
+                </InfoRow>
+              )}
+              {!!w.phonetic && (
+                <InfoRow label="Phiên âm" color={colors.text} labelColor={colors.textMuted}>
+                  {w.phonetic}
                 </InfoRow>
               )}
               <InfoRow label="Dịch" color={colors.text} labelColor={colors.textMuted} big>
@@ -1734,6 +1775,9 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey }) {
               {!!w.example && (
                 <View style={[styles.example, { borderColor: colors.border }]}>
                   <Text style={[styles.exampleText, { color: colors.text }]}>{w.example}</Text>
+                  {!!w.example_phonetic && (
+                    <Text style={[styles.exampleRead, { color: colors.textMuted }]}>{w.example_phonetic}</Text>
+                  )}
                   {!!w.example_vi && <Text style={[styles.exampleVi, { color: colors.textMuted }]}>{w.example_vi}</Text>}
                 </View>
               )}
@@ -1741,14 +1785,14 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey }) {
           ) : session.kind !== "review" ? (
             // Sai: không lộ nghĩa (sẽ chọn lại cuối lượt), chỉ đưa thông tin giúp nhớ
             <>
-              {!!w.phonetic && (
-                <InfoRow label="Phiên âm" color={colors.text} labelColor={colors.textMuted}>
-                  {w.phonetic}
-                </InfoRow>
-              )}
               {!!w.origin && (
                 <InfoRow label={originLabel(session.lang.language)} color={A.vocabPaper} labelColor={colors.textMuted} big>
                   {fmtOrigin(session.lang.language, w.origin)}
+                </InfoRow>
+              )}
+              {!!w.phonetic && (
+                <InfoRow label="Phiên âm" color={colors.text} labelColor={colors.textMuted}>
+                  {w.phonetic}
                 </InfoRow>
               )}
               {!!w.memo && (
@@ -1763,6 +1807,11 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey }) {
               {!!w.origin && (
                 <InfoRow label={originLabel(session.lang.language)} color={colors.text} labelColor={colors.textMuted}>
                   {fmtOrigin(session.lang.language, w.origin)}
+                </InfoRow>
+              )}
+              {!!w.phonetic && (
+                <InfoRow label="Phiên âm" color={colors.text} labelColor={colors.textMuted}>
+                  {w.phonetic}
                 </InfoRow>
               )}
               <InfoRow label="Dịch" color={colors.text} labelColor={colors.textMuted} big>
@@ -2179,7 +2228,7 @@ function QuizPanel({ api, colors, owner }) {
             <TextInput
               value={content}
               onChangeText={setContent}
-              placeholder="Ví dụ: Cách mạng tháng Tám năm 1945"
+              placeholder="Ví dụ: Triết học về cây lúa"
               placeholderTextColor={PAPER_MUTED}
               multiline
               maxLength={20000}
@@ -3118,6 +3167,7 @@ const styles = StyleSheet.create({
   cardInfo: { marginTop: 8 },
   cardExample: { marginTop: 14, paddingTop: 10, borderTopWidth: 1 },
   cardExampleText: { fontFamily: SERIF, fontSize: 16, lineHeight: 23, color: PAPER_INK, fontStyle: "italic" },
+  cardExampleRead: { fontSize: 14, lineHeight: 20, color: PAPER_MUTED, marginTop: 3, fontStyle: "italic" },
   cardExampleVi: { fontSize: 14.5, lineHeight: 21, color: PAPER_MUTED, marginTop: 3 },
   cardNav: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 4 },
   cardPrev: { width: 50, height: 50, borderRadius: 14, borderWidth: 1.5, alignItems: "center", justifyContent: "center", marginTop: 16 },
@@ -3125,6 +3175,7 @@ const styles = StyleSheet.create({
   example: { marginTop: 10, borderTopWidth: 1, paddingTop: 8 },
   exampleText: { fontFamily: SERIF, fontSize: 15.5, lineHeight: 22, fontStyle: "italic" },
   exampleVi: { fontSize: 14, lineHeight: 20, marginTop: 2 },
+  exampleRead: { fontSize: 13.5, lineHeight: 19, marginTop: 2 },
   streakNote: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 12, marginTop: 6 },
   streakNoteText: { flex: 1, fontSize: 14, lineHeight: 20, fontWeight: "600" },
 

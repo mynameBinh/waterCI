@@ -174,13 +174,22 @@ export const leftLines = (st) => {
   const out = [];
   const left = Math.max(0, (st.water_goal || 0) - (st.water_ml || 0));
   if (left > 0) out.push({ icon: "water-outline", text: `Còn ${left} ml nước` });
-  const n = typeof st.pending_tasks === "number" ? st.pending_tasks : null;
+  // Server mới tách bộ từ vựng ra `study` (đã tính vào thanh tiến độ chung) -> "việc" chỉ đếm Mục tiêu, từ vựng ghi số từ còn lại
+  const hasStudy = Array.isArray(st.study);
+  if (hasStudy) {
+    st.study.filter((it) => !it.finished).forEach((it) => {
+      const rest = Math.max(0, (it.total || 0) - (it.done || 0));
+      const lang = String(it.name || "").toLowerCase();
+      out.push({ icon: "book-outline", text: rest > 0 ? `Còn ${rest} từ ${lang}` : `Sắp xong từ vựng ${lang}` });
+    });
+  }
+  const n = typeof st.tasks_left === "number" ? st.tasks_left : typeof st.pending_tasks === "number" ? st.pending_tasks : null;
   if (Array.isArray(st.pending_list) && st.pending_list.length) {
     st.pending_list.slice(0, 4).forEach((t) =>
       out.push({ icon: "checkbox-outline", text: typeof t === "string" ? t : [t.title, t.detail].filter(Boolean).join(" · ") }));
   } else if (n > 0) {
     out.push({ icon: "list-outline", text: `Còn ${n} việc trong Mục tiêu` });
-  } else if (left === 0) {
+  } else if (left === 0 && !hasStudy) {
     out.push({ icon: "list-outline", text: "Còn vài việc nhỏ trong Mục tiêu" });
   }
   return out;
