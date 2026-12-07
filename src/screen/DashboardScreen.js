@@ -45,6 +45,7 @@ import ProfileTab from "../tabs/ProfileTab";
 import RoadmapTab from "../tabs/RoadmapTab";
 import TaskCheckinTab from "../tabs/TaskCheckinTab";
 import TheoDoiTab from "../tabs/TheoDoiTab";
+import StudyTab from "../tabs/StudyTab";
 import { decodeJWT } from "../utils/jwt";
 import {
   getPermissionStatus,
@@ -1481,6 +1482,8 @@ export default function DashboardScreen({ token, onLogout }) {
   const coupleActive = activeTab === "couple";
   const openTheoDoi = useCallback(() => setActiveTab("theodoi"), []); // chạm cá người kia -> tab Theo dõi (không còn ở dock)
   const closeTheoDoi = useCallback(() => setActiveTab("couple"), []);
+  const isEmbe = memberTier === "Em bé của Bình";
+  const openGifts = useCallback(() => setActiveTab("gifts"), []); // chạm cá của bản thân (embe) -> tab Quà tặng (không còn ở dock)
   const profileTab = useMemo(
     () => (
     <ProfileTab
@@ -1517,9 +1520,7 @@ export default function DashboardScreen({ token, onLogout }) {
   // iOS: giữ nguyên 280/320 cố định như cũ.
   // Android: giới hạn theo screenWidth vì màn hình hẹp (~320-340dp, phổ biến
   // ở phân khúc giá rẻ) có thể khiến dock tràn ra ngoài hoặc sát mép.
-  const dockItemCount =
-    4 + // Check-in + Mục tiêu + Cặp đôi + Tôi
-    (memberTier === "Em bé của Bình" ? 1 : 0);
+  const dockItemCount = 5; // Check-in + Mục tiêu + Cặp đôi + Học tập + Tôi (Quà tặng mở từ cá trong tab Cặp đôi)
   const baseDockWidth = Math.max(280, dockItemCount * 72 + 32); // 4 item = 320 như cũ
   const dockWidth = IS_ANDROID
     ? Math.min(baseDockWidth, screenWidth - 32)
@@ -1545,8 +1546,18 @@ export default function DashboardScreen({ token, onLogout }) {
           {taskContent}
         </TabPane>
 
-        {/* ── GIFTS TAB ── */}
+        {/* ── GIFTS TAB (mở bằng cách chạm cá "Bạn" trong tab Cặp đôi) ── */}
         <TabPane active={activeTab === "gifts"}>
+          <TouchableOpacity
+            onPress={closeTheoDoi}
+            activeOpacity={0.7}
+            style={styles.theoDoiBack}
+            accessibilityRole="button"
+            accessibilityLabel="Quay lại Cặp đôi"
+          >
+            <Ionicons name="chevron-back" size={18} color={colors.primary} />
+            <Text style={[styles.theoDoiBackText, { color: colors.primary }]}>Cặp đôi</Text>
+          </TouchableOpacity>
           <RoadmapTab
             active={activeTab === "gifts"}
             streak={streak}
@@ -1554,6 +1565,18 @@ export default function DashboardScreen({ token, onLogout }) {
             selectedGiftModal={selectedGiftModal}
             setSelectedGiftModal={setSelectedGiftModal}
             roadmapContent={roadmapContentStyle}
+          />
+          {activeTab === "gifts" && <EdgeSwipeDismiss onDismiss={closeTheoDoi} />}
+        </TabPane>
+
+        {/* ── HỌC TẬP TAB ── */}
+        <TabPane active={activeTab === "study"}>
+          <StudyTab
+            token={token}
+            apiBase={API_BASE}
+            authFetch={authFetch}
+            active={activeTab === "study"}
+            bottomPad={IS_ANDROID ? dockClearance + 30 : 110}
           />
         </TabPane>
 
@@ -1601,6 +1624,7 @@ export default function DashboardScreen({ token, onLogout }) {
             onAiSeat={handleProfileSeat}
             aiSeated={aiSeated}
             onOpenTheoDoi={userRole === "embe" ? openTheoDoi : undefined}
+            onOpenGifts={isEmbe ? openGifts : undefined}
             coupleCall={coupleCall}
             bottomPad={IS_ANDROID ? dockClearance + 30 : 110}
           />
@@ -1758,7 +1782,7 @@ export default function DashboardScreen({ token, onLogout }) {
           <DockItem
             tab="couple"
             // đang ở tab Theo dõi (mở từ cá người kia) thì vẫn sáng mục Cặp đôi
-            activeTab={activeTab === "theodoi" ? "couple" : activeTab}
+            activeTab={activeTab === "theodoi" || activeTab === "gifts" ? "couple" : activeTab}
             setActiveTab={setActiveTab}
             icon="heart-outline"
             activeIcon="heart"
@@ -1767,19 +1791,17 @@ export default function DashboardScreen({ token, onLogout }) {
             colors={colors}
             compact={isCompactWidth}
           />
-          {memberTier === "Em bé của Bình" && (
-            <DockItem
-              tab="gifts"
-              activeTab={activeTab}
-              setActiveTab={setActiveTab}
-              icon="gift-outline"
-              activeIcon="gift"
-              label="Quà tặng"
-              activeColor={colors.primary}
-              colors={colors}
-              compact={isCompactWidth}
-            />
-          )}
+          <DockItem
+            tab="study"
+            activeTab={activeTab}
+            setActiveTab={setActiveTab}
+            icon="school-outline"
+            activeIcon="school"
+            label="Học tập"
+            activeColor={colors.primary}
+            colors={colors}
+            compact={isCompactWidth}
+          />
           <DockItem
             tab="profile"
             activeTab={activeTab}

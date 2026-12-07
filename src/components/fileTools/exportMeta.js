@@ -98,3 +98,59 @@ export function googleLinks(text) {
   }
   return { urls: urls.slice(0, 2), instruction: (text || "").replace(G_RE, " ").replace(/\s+/g, " ").trim() };
 }
+
+// 4) Trắc nghiệm:  ':::quiz Tên bộ câu hỏi\n? Câu hỏi\nA) ...\nB) ...\n= B\n> Giải thích\n? Câu tiếp ...\n:::'
+//    -> tách thành các đoạn [{type:"text",text}, {type:"quiz",title,questions,open}] theo đúng thứ tự.
+//    Đang stream (chưa có dòng đóng :::) -> open=true, chỉ giữ các câu đã đủ đáp án + đáp án đúng.
+export function parseQuizBody(body) {
+  const questions = [];
+  let cur = null;
+  const push = () => {
+    if (cur && cur.q && cur.options.length >= 2 && cur.answer >= 0 && cur.answer < cur.options.length) questions.push(cur);
+    cur = null;
+  };
+  for (const raw of String(body || "").split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    let m;
+    if ((m = line.match(/^\?\s*(.+)$/))) {
+      push();
+      cur = { q: m[1].trim(), options: [], answer: -1, explain: "" };
+    } else if (!cur) {
+      continue;
+    } else if ((m = line.match(/^([A-Da-d])[).:]\s*(.+)$/)) && cur.answer < 0 && !cur.explain) {
+      cur.options.push(m[2].trim());
+    } else if ((m = line.match(/^=\s*([A-Da-d])\b/))) {
+      cur.answer = m[1].toUpperCase().charCodeAt(0) - 65;
+    } else if ((m = line.match(/^>\s*(.*)$/))) {
+      cur.explain = (cur.explain ? cur.explain + " " : "") + m[1].trim();
+    } else if (cur.explain) {
+      cur.explain += " " + line;
+    }
+  }
+  push();
+  return questions;
+}
+
+const QUIZ_RE = /^:::quiz[ \t]*(.*)\r?\n([\s\S]*?)^:::[ \t]*$/m;
+export function splitQuiz(text) {
+  const out = [];
+  let rest = String(text || "");
+  for (;;) {
+    const m = rest.match(QUIZ_RE);
+    if (!m) break;
+    const before = rest.slice(0, m.index).trim();
+    if (before) out.push({ type: "text", text: before });
+    out.push({ type: "quiz", title: (m[1] || "").trim().replace(/^"|"$/g, "") || "Trắc nghiệm", questions: parseQuizBody(m[2]), open: false });
+    rest = rest.slice(m.index + m[0].length);
+  }
+  const op = rest.match(/^:::quiz[ \t]*(.*)\r?\n([\s\S]*)$/m); // khối đang viết dở
+  if (op) {
+    const before = rest.slice(0, op.index).trim();
+    if (before) out.push({ type: "text", text: before });
+    out.push({ type: "quiz", title: (op[1] || "").trim().replace(/^"|"$/g, "") || "Trắc nghiệm", questions: parseQuizBody(op[2]), open: true });
+    rest = "";
+  }
+  if (rest.trim()) out.push({ type: "text", text: rest.trim() });
+  return out;
+}

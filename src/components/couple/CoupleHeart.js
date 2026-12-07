@@ -519,6 +519,7 @@ const CoupleHeart = memo(function CoupleHeart({
   partnerDim = false,
   mirrorPartner = true,
   celebrate = true,
+  onMinePress, // có hàm này thì chạm vào con cá "Bạn" sẽ gọi nó (tab Cặp đôi dùng để mở tab Quà tặng của "embe")
   onPartnerPress, // có hàm này thì chạm vào con cá của người kia sẽ gọi nó với anchor { cx, top, h, rowW, rowH, bleed } (toạ độ so với vùng row; tab Cặp đôi dùng để mở menu Gọi/Theo dõi)
   bleed = 0, // nước tràn ra hai bên bằng đúng padding ngang của thẻ chứa (ProfileTab: 16) để không bị viền trống
   backdrop = false, // true = thẻ chứa đã có ảnh nền biển: giữ sóng nước động, bỏ san hô tự vẽ (ảnh đã có)
@@ -902,7 +903,7 @@ const CoupleHeart = memo(function CoupleHeart({
   const filledHeart = bothDone && !showFlame; // cả hai xong nhưng không có chuỗi: tim tô đặc
 
   return (
-    <View style={styles.wrap} accessible={!onPartnerPress} accessibilityRole="image" accessibilityLabel={label}>
+    <View style={styles.wrap} accessible={!onPartnerPress && !onMinePress} accessibilityRole="image" accessibilityLabel={label}>
       <View style={styles.row} onLayout={(e) => setW(Math.round(e.nativeEvent.layout.width))}>
         {w > 0 && (
           <>
@@ -970,10 +971,16 @@ const CoupleHeart = memo(function CoupleHeart({
             })}
 
             {/* hai con cá: nhìn vào nhau, bơi lại gần tim theo tiến độ; bọt nước bắn sau đuôi (phía mép ngoài) */}
-            <Animated.View pointerEvents="none"
+            <Animated.View pointerEvents={onMinePress && !hideMine ? "box-none" : "none"}
               style={[styles.col, { left: -START_BACK, transform: [{ translateX: leftX }, { translateX: kissL }] }]}>
               <Animated.View style={{ marginTop: WHALE_TOP, opacity: mineOp, transform: [{ translateY: bobYL }, { translateX: swayL }, { rotate: tiltL }, { rotate: kissTiltL }, { scale: mineScale }] }}>
-                <Agent source={agentSrc} themeKey={aiThemeKey} size={WH} flip={flipLeft} glow={glowColor} gid="L" />
+                {onMinePress && !hideMine ? (
+                  <Pressable onPress={onMinePress} hitSlop={10} accessibilityRole="button" accessibilityLabel="Mở Quà tặng">
+                    <Agent source={agentSrc} themeKey={aiThemeKey} size={WH} flip={flipLeft} glow={glowColor} gid="L" />
+                  </Pressable>
+                ) : (
+                  <Agent source={agentSrc} themeKey={aiThemeKey} size={WH} flip={flipLeft} glow={glowColor} gid="L" />
+                )}
               </Animated.View>
               {active && (
                 <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: mineOp }]}>

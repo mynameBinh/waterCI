@@ -66,6 +66,7 @@ const CoupleTab = memo(function CoupleTab({
   onAiSeat,
   aiSeated = false,
   onOpenTheoDoi,
+  onOpenGifts, // có hàm này (chỉ "embe") thì chạm cá của bản thân -> mở tab Quà tặng
   coupleCall,
   bottomPad = 110,
 }) {
@@ -228,13 +229,9 @@ const CoupleTab = memo(function CoupleTab({
 
   const introPending = active && !playOn && !skipCeleb;
   const celebrationPending = !active && !!celebKey && !skipCeleb;
-  const heartP = !heartLive
-    ? null
-    : introPending
-      ? { ...heartLive, myProgress: 0, partnerProgress: 0, bothDone: false }
-      : celebrationPending
-        ? { ...heartLive, bothDone: false }
-        : heartLive;
+  // Chỉ hoãn phần "bùm" (bothDone) cho tới khi hoạt ảnh được phép chạy. TIẾN ĐỘ luôn lấy giá trị thật: trước đây introPending ép
+  // myProgress/partnerProgress = 0 cho tới khi playOn bật (~COUPLE_PLAY_DELAY) nên mỗi lần vào lại tab cá bị về hai đầu rồi mới bơi lên.
+  const heartP = !heartLive ? null : introPending || celebrationPending ? { ...heartLive, bothDone: false } : heartLive;
   const myProg = heartP?.myProgress ?? 0;
   const aiSeatedRef = useRef(aiSeated);
   useEffect(() => {
@@ -418,6 +415,7 @@ const CoupleTab = memo(function CoupleTab({
               {...heartP}
               celebrate={!skipCeleb}
               onPartnerPress={linked ? () => setPartnerBubbleOpen(true) : undefined}
+              onMinePress={onOpenGifts}
             />
           </View>
           {partnerBubbleOpen && (

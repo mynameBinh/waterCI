@@ -7,9 +7,9 @@ import SkillsSection from "./SkillsSection"; // >>> skills
 
 // key phải khớp với backend (CHAT_MODELS trong main.py)
 export const CHAT_MODELS = [
-  { key: "fast", label: "Nhanh", sub: "Haiku · trả lời tức thì", icon: "flash-outline" },
-  { key: "balanced", label: "Cân bằng", sub: "Sonnet · thông minh, vẫn nhanh", icon: "options-outline" },
-  { key: "smart", label: "Mạnh nhất", sub: "Opus · bài khó, trả lời chậm hơn", icon: "sparkles-outline" },
+  { key: "fast", label: "Nhanh", short: "Haiku 5.5", sub: "Haiku 5.5 · trả lời tức thì", icon: "flash-outline" },
+  { key: "balanced", label: "Mạnh", short: "Sonnet 5.5", sub: "Sonnet 5.5 · Sonnet 5.5 · thông minh, vẫn nhanh", icon: "sparkles-outline" },
+  { key: "smart", label: "Mạnh nhất", short: "Opus 5.5", sub: "Opus 5.5 · bài khó, trả lời chậm hơn", icon: "sparkles-outline" },
 ];
 
 const ChatPlusSheet = memo(function ChatPlusSheet({

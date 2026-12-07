@@ -67,7 +67,8 @@ import {
   extractChatProgress,
   hasMeaningfulChatProgress,
 } from "./assistant/chatProgress";
-import { applyFileMeta, extractChoices, extractFromAttrs, googleLinks, SERVER_FORMATS } from "./fileTools/exportMeta";
+import { applyFileMeta, extractChoices, extractFromAttrs, googleLinks, SERVER_FORMATS, splitQuiz } from "./fileTools/exportMeta";
+import QuizCard from "./fileTools/QuizCard";
 import FileCardV2 from "./fileTools/FileCardV2";
 import { GoogleAccountSheet } from "./fileTools/GoogleAccountSection";
 import GoogleDocCard from "./fileTools/GoogleDocCard";
@@ -158,8 +159,9 @@ const SUGGESTIONS = [
   { icon: "bulb-outline", text: "Gợi ý một vài ý tưởng thú vị" },
 ];
 
-const PREFS_KEY = "ai_chat_prefs_v1";
-const DEFAULT_PREFS = { model: "fast", webSearch: false };
+const PREFS_KEY = "ai_chat_prefs_v2"; // v2: mặc định đổi sang embe (Sonnet 5.5); v1 cũ lưu "fast" nên bỏ
+const PREFS_KEY_OLD = "ai_chat_prefs_v1";
+const DEFAULT_PREFS = { model: "balanced", webSearch: false };
 
 // Chip nhỏ báo chế độ đang bật (chạm để tắt)
 const ModeChip = memo(function ModeChip({ icon, label, onClear, colors }) {
@@ -2442,11 +2444,17 @@ const AssistantBody = memo(function AssistantBody({
           return;
         }
         if (!piece.text.trim()) return;
-        const pre = extractFromAttrs(extractChoices(piece.text).text);
-        const parsed = applyFileMeta(parseReply(pre.text), pre.info);
-        parsed.segments.forEach((x) => {
-          if (x.type === "text") out.push(...splitSvg(x.text));
-          else out.push(x);
+        splitQuiz(piece.text).forEach((qp) => {
+          if (qp.type === "quiz") {
+            out.push(qp);
+            return;
+          }
+          const pre = extractFromAttrs(extractChoices(qp.text).text);
+          const parsed = applyFileMeta(parseReply(pre.text), pre.info);
+          parsed.segments.forEach((x) => {
+            if (x.type === "text") out.push(...splitSvg(x.text));
+            else out.push(x);
+          });
         });
       });
     });
@@ -2511,6 +2519,11 @@ const AssistantBody = memo(function AssistantBody({
             colors={colors}
             ctx={ctx}
           />,
+        );
+    } else if (s.type === "quiz") {
+      if (remaining >= 0)
+        groups[groups.length - 1].push(
+          <QuizCard key={`quiz-${i}`} title={s.title} questions={s.questions} open={!!(s.open && streaming)} colors={colors} />,
         );
     } else if (s.type === "svg") {
       if (remaining >= 0)
@@ -3062,13 +3075,18 @@ const AIChatModal = memo(function AIChatModal({
   // Nhớ lựa chọn model / tìm kiếm / suy nghĩ giữa các lần mở app
   useEffect(() => {
     AsyncStorage.getItem(PREFS_KEY)
-      .then((raw) => {
-        if (!raw) return;
-        const p = JSON.parse(raw);
-        setPrefs({
-          model: CHAT_MODELS.some((m) => m.key === p?.model) ? p.model : "fast",
-          webSearch: !!p?.webSearch,
-        });
+      .then(async (raw) => {
+        if (raw) {
+          const p = JSON.parse(raw);
+          setPrefs({
+            model: CHAT_MODELS.some((m) => m.key === p?.model) ? p.model : DEFAULT_PREFS.model,
+            webSearch: !!p?.webSearch,
+          });
+          return;
+        }
+        // lần đầu sau khi cập nhật: giữ nút Web của bản cũ, model về mặc định embe
+        const old = await AsyncStorage.getItem(PREFS_KEY_OLD);
+        if (old) setPrefs({ model: DEFAULT_PREFS.model, webSearch: !!JSON.parse(old)?.webSearch });
       })
       .catch(() => {});
   }, []);
@@ -4778,7 +4796,10 @@ const AIChatModal = memo(function AIChatModal({
                       ? sendLabel
                       : inAppeal && appeal?.status === "open"
                         ? "Đang xem lại ảnh check-in"
-                        : "Hỏi đáp · Học tập · Tạo nội dung"}
+                        : (() => {
+                          const cm = CHAT_MODELS.find((m) => m.key === prefs.model) || CHAT_MODELS[1];
+                          return cm.short || cm.label; // tên model thật đang dùng (Sonnet 5.5 / Haiku 5.5 / Opus 5.5)
+                        })()}
                   </Text>
                 </View>
                 <TouchableOpacity
@@ -5135,20 +5156,6 @@ const AIChatModal = memo(function AIChatModal({
                           label="Web"
                           colors={colors}
                           onClear={() => updatePrefs({ webSearch: false })}
-                        />
-                      )}
-                      {prefs.model !== "fast" && (
-                        <ModeChip
-                          icon={
-                            CHAT_MODELS.find((m) => m.key === prefs.model)
-                              ?.icon || "options-outline"
-                          }
-                          label={
-                            CHAT_MODELS.find((m) => m.key === prefs.model)
-                              ?.label || ""
-                          }
-                          colors={colors}
-                          onClear={() => updatePrefs({ model: "fast" })}
                         />
                       )}
                     </ScrollView>
