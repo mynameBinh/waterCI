@@ -33,7 +33,6 @@ import {
 
 import Svg, { Path } from "react-native-svg";
 
-import { parseQuizBody } from "../components/fileTools/exportMeta";
 import { useTheme } from "../context/ThemeContext";
 import { useApi } from "../hooks/useApi";
 
@@ -334,8 +333,9 @@ function FitBox({ children }) {
 
 /* ───────────────────────── Một phiên luyện (dùng chung cho từ vựng + trắc nghiệm) ───────────────────────── */
 // Hết lượt mà còn câu sai thì làm lại các câu sai tới khi đúng hết.
-// onAnswer(item, correct, round): round 0 = lượt đầu. renderPrompt(item) vẽ phần đề. renderNote(item, correct) -> chữ dưới đáp án.
-function PracticeRunner({ items, title, renderPrompt, renderNote, onAnswer, onExit, colors, accent, btnBg, btnFg, doneActions, autoNextOnRight, letters = true, doneNote, revealOnWrong = true, onComplete, fixed }) {
+// onAnswer(item, correct, round): round 0 = lượt đầu. renderPrompt(item) vẽ phần đề. renderNote(item, correct, picked) -> chữ dưới đáp án.
+// noRetry: hết lượt thì xong luôn (không bắt làm lại câu sai)
+function PracticeRunner({ items, title, renderPrompt, renderNote, onAnswer, onExit, colors, accent, btnBg, btnFg, doneActions, autoNextOnRight, letters = true, doneNote, revealOnWrong = true, onComplete, fixed, noRetry }) {
   const [queue, setQueue] = useState(items);
   const [idx, setIdx] = useState(0);
   const [picked, setPicked] = useState(null);
@@ -358,11 +358,11 @@ function PracticeRunner({ items, title, renderPrompt, renderNote, onAnswer, onEx
     pickedRef.current = null;
     setPicked(null);
     if (idx + 1 < queue.length) setIdx(idx + 1);
-    else if (wrongs.current.length) setPhase("retry");
+    else if (wrongs.current.length && !noRetry) setPhase("retry");
     else if (onComplete) return onComplete(firstRight.current, items.length); // phần tiếp theo do màn cha vẽ (flashcard tổng kết)
     else setPhase("done");
     slideIn();
-  }, [idx, queue.length, slideIn, onComplete, items.length]);
+  }, [idx, queue.length, slideIn, onComplete, items.length, noRetry]);
 
   const pickedRef = useRef(null); // state chưa kịp cập nhật khi bấm rất nhanh -> chặn bằng ref
   const pick = (k) => {
@@ -439,7 +439,7 @@ function PracticeRunner({ items, title, renderPrompt, renderNote, onAnswer, onEx
               ? `Chưa đúng, đáp án là ${LETTERS[item.answer]}`
               : "Chưa đúng"}
       </Text>
-      {renderNote?.(item, correct)}
+      {renderNote?.(item, correct, picked)}
     </View>
   );
   const showNext = answered && !(correct && autoNextOnRight);
@@ -866,35 +866,47 @@ const InfoRow = ({ label, children, color, labelColor, big }) => (
   </View>
 );
 
-function FlashcardReview({ words, lang, colors, onFinish, reduceMotion }) {
-  const A = useAccent();
+// browse: chỉ xem lại (mở từ thẻ ngôn ngữ đã xong) -> không bắt lật hết mới đi tiếp
+// quiz: thẻ tổng ôn sau khi làm xong trắc nghiệm (word = mặt trước, meaning = ý cần nhớ), màu của phần trắc nghiệm
+function FlashcardReview({ words, lang, colors, onFinish, reduceMotion, browse, quiz }) {
+  const Acc = useAccent();
+  const A = quiz ? { ...Acc, vocabBg: Acc.quizBg, vocabFg: Acc.quizFg, vocabPaper: Acc.quizPaper } : Acc;
   const [idx, setIdx] = useState(0);
   const [flipped, setFlipped] = useState(() => new Set());
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const turn = useRef(new Animated.Value(0)).current; // 0 = mặt trước, 1 = mặt sau
+  const flipX = useRef(new Animated.Value(1)).current; // co thẻ theo chiều ngang về 0 rồi mở ra mặt kia
   const slide = useRef(new Animated.Value(1)).current;
   const w = words[idx];
   const seen = flipped.has(idx);
   const allSeen = flipped.size >= words.length;
   const [showBack, setShowBack] = useState(false);
 
-  const animTo = (v) =>
-    reduceMotion
-      ? turn.setValue(v)
-      : Animated.spring(turn, { toValue: v, friction: 8, tension: 70, useNativeDriver: true }).start();
-
+  const flipping = useRef(false);
+  // Lật 2D (co ngang -> đổi mặt -> mở ra): không dùng rotateY + backfaceVisibility vì trên iOS / Android
+  // kiến trúc mới mặt thẻ có thể biến mất hoặc mặt sau đè ngược lên mặt trước.
   const flip = () => {
+    if (flipping.current) return;
     tap();
-    const to = showBack ? 0 : 1;
-    setShowBack(!showBack);
-    animTo(to);
     if (!seen) setFlipped((s) => new Set(s).add(idx));
+    if (reduceMotion) {
+      setShowBack((b) => !b);
+      return;
+    }
+    flipping.current = true;
+    Animated.timing(flipX, { toValue: 0, duration: 130, easing: Easing.in(Easing.quad), useNativeDriver: true }).start(() => {
+      setShowBack((b) => !b);
+      Animated.timing(flipX, { toValue: 1, duration: 170, easing: Easing.out(Easing.quad), useNativeDriver: true }).start(() => {
+        flipping.current = false;
+      });
+    });
   };
   const go = (n) => {
     tap();
+    flipX.stopAnimation();
+    flipX.setValue(1);
+    flipping.current = false;
     setShowBack(false);
-    turn.setValue(0);
     setIdx(n);
     if (!reduceMotion) {
       slide.setValue(0);
@@ -914,21 +926,18 @@ function FlashcardReview({ words, lang, colors, onFinish, reduceMotion }) {
 
   // backfaceVisibility không ẩn được view con trên iOS / Android (Fabric) -> mặt sau bị lật ngược đè lên mặt trước.
   // Ẩn hiện từng mặt bằng opacity theo góc: qua 90° thì đổi mặt.
-  const frontStyle = {
-    opacity: turn.interpolate({ inputRange: [0, 0.5, 0.501, 1], outputRange: [1, 1, 0, 0] }),
-    transform: [{ perspective: 1000 }, { rotateY: turn.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "180deg"] }) }],
-  };
-  const backStyle = {
-    opacity: turn.interpolate({ inputRange: [0, 0.499, 0.5, 1], outputRange: [0, 0, 1, 1] }),
-    transform: [{ perspective: 1000 }, { rotateY: turn.interpolate({ inputRange: [0, 1], outputRange: ["180deg", "360deg"] }) }],
-  };
+  const faceStyle = [styles.flex, { transform: [{ scaleX: flipX }] }];
   const last = idx + 1 >= words.length;
 
   return (
     <View style={styles.cardsWrap}>
       <View style={styles.playHead}>
         <Text style={[styles.playTitle, { color: colors.textMuted }]} numberOfLines={1}>
-          Lật hết thẻ để xong hôm nay, đã lật {flipped.size} trên {words.length}
+          {browse
+            ? `Ôn bộ hôm nay, thẻ ${idx + 1} trên ${words.length}`
+            : quiz
+              ? `Tổng ôn, đã lật ${flipped.size} trên ${words.length}`
+              : `Lật hết thẻ để xong hôm nay, đã lật ${flipped.size} trên ${words.length}`}
         </Text>
       </View>
       <View style={styles.progressRow}>
@@ -952,10 +961,11 @@ function FlashcardReview({ words, lang, colors, onFinish, reduceMotion }) {
           accessibilityRole="button"
           accessibilityLabel={showBack ? `Mặt sau: ${w.word}, ${w.meaning}. Chạm để lật lại` : `${w.word}. Chạm để lật thẻ`}
         >
-          <Animated.View pointerEvents="none" style={[styles.cardFace, frontStyle]}>
+          {!showBack ? (
+          <Animated.View pointerEvents="none" style={faceStyle}>
             <Paper ring fill style={styles.flex}>
               <View style={styles.cardFront}>
-                <Text style={styles.cardWord} adjustsFontSizeToFit numberOfLines={2}>
+                <Text style={[styles.cardWord, quiz && styles.cardWordQuiz]} adjustsFontSizeToFit numberOfLines={quiz ? 4 : 2}>
                   {w.word}
                 </Text>
                 <View style={styles.cardHint}>
@@ -965,7 +975,8 @@ function FlashcardReview({ words, lang, colors, onFinish, reduceMotion }) {
               </View>
             </Paper>
           </Animated.View>
-          <Animated.View pointerEvents="none" style={[styles.cardFace, backStyle]}>
+          ) : (
+          <Animated.View pointerEvents="none" style={faceStyle}>
             <Paper ring fill style={styles.flex}>
               <View style={styles.cardBack}>
                 <Text style={styles.cardBackWord}>{w.word}</Text>
@@ -976,7 +987,7 @@ function FlashcardReview({ words, lang, colors, onFinish, reduceMotion }) {
                       {fmtOrigin(lang, w.origin)}
                     </InfoRow>
                   )}
-                  <InfoRow label="Dịch" color={A.vocabPaper} labelColor={PAPER_MUTED} big>
+                  <InfoRow label={quiz ? "Ghi nhớ" : "Dịch"} color={A.vocabPaper} labelColor={PAPER_MUTED} big>
                     {w.meaning}
                   </InfoRow>
                 </View>
@@ -989,6 +1000,7 @@ function FlashcardReview({ words, lang, colors, onFinish, reduceMotion }) {
               </View>
             </Paper>
           </Animated.View>
+          )}
         </Pressable>
       </Animated.View>
 
@@ -1003,14 +1015,22 @@ function FlashcardReview({ words, lang, colors, onFinish, reduceMotion }) {
         >
           <Ionicons name="arrow-back" size={20} color={colors.text} />
         </TouchableOpacity>
-        {last && allSeen ? (
-          <PrimaryBtn label="Hoàn thành hôm nay" icon="checkmark" color={A.vocabBg} fg={A.vocabFg} loading={busy} onPress={finish} style={styles.cardNext} />
-        ) : (
+        {last && (allSeen || browse) ? (
           <PrimaryBtn
-            label={seen ? "Thẻ tiếp" : "Lật thẻ để đi tiếp"}
+            label={browse ? "Xong ôn tập" : quiz ? "Xong tổng ôn" : "Hoàn thành hôm nay"}
+            icon="checkmark"
             color={A.vocabBg}
             fg={A.vocabFg}
-            disabled={!seen || last}
+            loading={busy}
+            onPress={finish}
+            style={styles.cardNext}
+          />
+        ) : (
+          <PrimaryBtn
+            label={seen || browse ? "Thẻ tiếp" : "Lật thẻ để đi tiếp"}
+            color={A.vocabBg}
+            fg={A.vocabFg}
+            disabled={(!seen && !browse) || last}
             onPress={() => go(idx + 1)}
             style={styles.cardNext}
           />
@@ -1028,7 +1048,7 @@ const levelText = (cat, key) => {
   const label = cat.levels.find((l) => l.key === key)?.label || key;
   return label.toUpperCase().startsWith(cat.scale.toUpperCase()) ? label : `${cat.scale} ${label}`;
 };
-const LanguageDeck = memo(function LanguageDeck({ item, cat, onLearn, onReview, onMore, onMenu, colors, reduceMotion, celebrate }) {
+const LanguageDeck = memo(function LanguageDeck({ item, cat, onLearn, onReview, onMore, onCards, onMenu, colors, reduceMotion, celebrate }) {
   const A = useAccent();
   const today = item.today || { ready: false, total: item.daily_count, done: 0, finished: false };
   const total = today.total || item.daily_count;
@@ -1072,6 +1092,21 @@ const LanguageDeck = memo(function LanguageDeck({ item, cat, onLearn, onReview, 
   }, [today.finished, stamp, reduceMotion]);
 
   const sink = (v) => !reduceMotion && Animated.spring(press, { toValue: v, friction: 7, tension: 220, useNativeDriver: true }).start();
+  // Đã xong hôm nay: chạm thẻ -> hiện 2 lựa chọn song song (học thêm từ mới / mở flashcard ôn bộ hôm nay)
+  const [choosing, setChoosing] = useState(false);
+  const pop = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (!today.finished) setChoosing(false);
+  }, [today.finished]);
+  const onPressDeck = () => {
+    if (!today.finished) return onLearn();
+    tap();
+    if (choosing) return;
+    setChoosing(true);
+    pop.setValue(reduceMotion ? 1 : 0);
+    if (!reduceMotion) Animated.spring(pop, { toValue: 1, friction: 7, tension: 160, useNativeDriver: true }).start();
+  };
+  const moreN = Math.max(10, item.daily_count || 10);
   const left = total - today.done;
   const status = today.finished
     ? `Xong, đã thuộc ${item.learned} từ`
@@ -1085,11 +1120,11 @@ const LanguageDeck = memo(function LanguageDeck({ item, cat, onLearn, onReview, 
     <Animated.View style={[styles.flex, { transform: [{ scale: press }] }]}>
       <Pressable
         style={styles.flex}
-        onPress={onLearn}
+        onPress={onPressDeck}
         onPressIn={() => sink(0.98)}
         onPressOut={() => sink(1)}
         accessibilityRole="button"
-        accessibilityLabel={`${cat.name}. ${status}. Chạm để ${today.finished ? "ôn lại bộ hôm nay" : "học"}`}
+        accessibilityLabel={`${cat.name}. ${status}. Chạm để ${today.finished ? "chọn học thêm hoặc mở flashcard" : "học"}`}
       >
         <Paper ring fill style={styles.deck}>
           <View style={styles.deckBody}>
@@ -1156,22 +1191,45 @@ const LanguageDeck = memo(function LanguageDeck({ item, cat, onLearn, onReview, 
                     <Text style={styles.reviewChipText}>Ôn {Math.min(10, item.due)}</Text>
                   </TouchableOpacity>
                 )}
-                {today.finished && onMore && (
-                  <TouchableOpacity
-                    onPress={onMore}
-                    hitSlop={8}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Học thêm ${Math.max(10, item.daily_count)} từ mới`}
-                    style={[styles.moreChip, { backgroundColor: A.vocabBg }]}
-                  >
-                    <Ionicons name="add" size={15} color={A.vocabFg} />
-                    <Text style={[styles.moreChipText, { color: A.vocabFg }]}>Thêm {Math.max(10, item.daily_count)} từ</Text>
-                  </TouchableOpacity>
+                {!(today.finished && choosing) && (
+                  <View style={[styles.deckGo, { backgroundColor: today.finished ? A.rule : A.vocabBg }]}>
+                    <Ionicons name={today.finished ? "ellipsis-horizontal" : "arrow-forward"} size={20} color={today.finished ? PAPER_INK : A.vocabFg} />
+                  </View>
                 )}
-                <View style={[styles.deckGo, { backgroundColor: today.finished ? A.rule : A.vocabBg }]}>
-                  <Ionicons name={today.finished ? "repeat" : "arrow-forward"} size={20} color={today.finished ? PAPER_INK : A.vocabFg} />
-                </View>
               </View>
+              {today.finished && choosing && (
+                <Animated.View
+                  style={[
+                    styles.choiceRow,
+                    { opacity: pop, transform: [{ translateY: pop.interpolate({ inputRange: [0, 1], outputRange: [10, 0] }) }] },
+                  ]}
+                >
+                  <TouchableOpacity
+                    activeOpacity={0.85}
+                    onPress={onMore}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Học ${moreN} từ mới`}
+                    style={[styles.choiceBtn, { backgroundColor: A.vocabBg }]}
+                  >
+                    <Ionicons name="add" size={18} color={A.vocabFg} />
+                    <Text style={[styles.choiceText, { color: A.vocabFg }]} numberOfLines={1} adjustsFontSizeToFit>
+                      {moreN} từ mới
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    activeOpacity={0.85}
+                    onPress={onCards}
+                    accessibilityRole="button"
+                    accessibilityLabel="Mở flashcard để ôn bộ hôm nay"
+                    style={[styles.choiceBtn, styles.choiceBtnLine, { borderColor: A.vocabBg }]}
+                  >
+                    <Ionicons name="albums-outline" size={18} color={PAPER_INK} />
+                    <Text style={[styles.choiceText, { color: PAPER_INK }]} numberOfLines={1} adjustsFontSizeToFit>
+                      Mở flashcard
+                    </Text>
+                  </TouchableOpacity>
+                </Animated.View>
+              )}
             </View>
           </View>
           {today.finished && (
@@ -1296,6 +1354,14 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey }) {
       } else {
         const d = await takeToday(lang.language);
         day = d.day;
+        if (kind === "cards") {
+          // mở flashcard ôn lại bộ hôm nay (đã xong) -> chỉ xem, không bắt lật hết
+          if (!d.words?.length) throw new Error("Chưa có bộ từ hôm nay.");
+          const cards = d.words.map(fixAnswer);
+          setSession({ kind, lang, day, words: cards, all: cards, key: Date.now() });
+          setView("cards");
+          return;
+        }
         patchToday(lang.language, { ready: true, total: d.total, done: d.done, finished: d.finished });
         patchToday(lang.language, { answered: d.answered });
         if (!d.words?.length) throw new Error("AI chưa chuẩn bị được bộ từ hôm nay, thử lại sau ít phút.");
@@ -1533,7 +1599,10 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey }) {
         lang={session.lang.language}
         colors={colors}
         reduceMotion={reduceMotion}
-        onFinish={session.kind === "more" ? async () => setView("summary") : completeToday}
+        browse={session.kind === "cards"}
+        onFinish={
+          session.kind === "more" ? async () => setView("summary") : session.kind === "cards" ? async () => backHome() : completeToday
+        }
       />
     );
   }
@@ -1731,6 +1800,7 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey }) {
           onLearn={() => start(l, "learn")}
           onReview={() => start(l, "review")}
           onMore={() => startMore(l)}
+          onCards={() => start(l, "cards")}
           onMenu={() => openMenu(l)}
         />
       ))}
@@ -1756,14 +1826,80 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey }) {
 }
 
 /* ───────────────────────── Khung TRẮC NGHIỆM ───────────────────────── */
-const QUIZ_COUNTS = [5, 10, 15];
+// Nguồn: tự viết (chọn số câu hoặc để AI quyết) / file (AI ra đủ câu phủ hết nội dung).
+// Đúng -> tự sang câu sau. Sai -> AI giảng lại, người dùng tự bấm "Câu tiếp". Xong hết -> tổng ôn bằng flashcard.
+const QUIZ_COUNTS = [null, 5, 10, 15, 20]; // null = AI tự quyết
+
+// AI giảng khi chọn sai (gọi một lần mỗi câu, giữ lại nếu quay lại)
+function QuizLecture({ api, q, picked, colors, cache }) {
+  const A = useAccent();
+  const key = `${q.q}|${picked}`;
+  const [text, setText] = useState(cache.current.get(key) || "");
+  const [err, setErr] = useState("");
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    if (cache.current.get(key)) return;
+    let alive = true;
+    setErr("");
+    api("/api/study/quiz/explain", {
+      method: "POST",
+      body: JSON.stringify({ q: q.q, options: q.options, answer: q.answer, picked, note: q.card?.back || null }),
+    })
+      .then((r) => {
+        cache.current.set(key, r.text);
+        if (alive) setText(r.text);
+      })
+      .catch((e) => alive && setErr(e.message || "AI chưa giảng được"));
+    return () => {
+      alive = false;
+    };
+  }, [key, n]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (text) return <Text style={[styles.noteText, { color: colors.text }]}>{text}</Text>;
+  if (err)
+    return (
+      <TouchableOpacity onPress={() => (tap(), setN((x) => x + 1))} accessibilityRole="button" accessibilityLabel="Thử giảng lại">
+        <Text style={[styles.noteText, { color: PEN_RED }]}>{err}. Chạm để thử lại.</Text>
+      </TouchableOpacity>
+    );
+  return (
+    <View style={styles.statusRow}>
+      <ActivityIndicator size="small" color={A.quiz} />
+      <Text style={[styles.small, styles.flex, { color: colors.textMuted }]}>AI đang giảng lại câu này…</Text>
+    </View>
+  );
+}
+
 function QuizPanel({ api, colors }) {
   const A = useAccent();
-  const [view, setView] = useState("input"); // input | loading | play
+  const reduceMotion = useReduceMotion();
+  const [view, setView] = useState("input"); // input | loading | play | cards | done
+  const [source, setSource] = useState("text"); // text | file
   const [content, setContent] = useState("");
-  const [count, setCount] = useState(10);
+  const [count, setCount] = useState(null);
+  const [file, setFile] = useState(null); // { name, mime, uri, size }
   const [quiz, setQuiz] = useState(null);
+  const [score, setScore] = useState(0);
   const [err, setErr] = useState("");
+  const lectures = useRef(new Map());
+
+  const pickFile = async () => {
+    setErr("");
+    try {
+      const res = await DocumentPicker.getDocumentAsync({ type: FILE_TYPES, copyToCacheDirectory: true, multiple: false });
+      if (res.canceled) return;
+      const a = res.assets?.[0];
+      if (!a) return;
+      if (a.size && a.size > FILE_MAX) {
+        setErr(`"${a.name}" lớn quá 30MB, bạn chia nhỏ file rồi chọn lại nhé.`);
+        return;
+      }
+      tap();
+      setFile({ name: a.name || "tai-lieu", mime: a.mimeType || "", uri: a.uri, size: a.size || 0 });
+    } catch (e) {
+      setErr(e?.message || "Không mở được file, bạn thử lại nhé.");
+    }
+  };
 
   const create = async () => {
     Keyboard.dismiss();
@@ -1771,10 +1907,18 @@ function QuizPanel({ api, colors }) {
     setErr("");
     setView("loading");
     try {
-      const r = await api("/api/study/quiz", { method: "POST", body: JSON.stringify({ content: content.trim(), count }) });
-      const body = String(r.text || "").replace(/^:::quiz[^\n]*\n/, "").replace(/\n?:::\s*$/, "");
-      const questions = parseQuizBody(body).filter((q) => q.options.length === 4);
-      if (!questions.length) throw new Error("AI trả đề sai định dạng, bấm Ra đề lần nữa.");
+      let r;
+      if (source === "file") {
+        const data = await new ExpoFile(file.uri).base64();
+        r = await api("/api/study/quiz/file", { method: "POST", body: JSON.stringify({ name: file.name, mime: file.mime, data }) });
+      } else {
+        r = await api("/api/study/quiz", { method: "POST", body: JSON.stringify({ content: content.trim(), count }) });
+      }
+      const questions = (r.questions || []).filter((q) => Array.isArray(q.options) && q.options.length === 4);
+      if (!questions.length) throw new Error("AI chưa ra được câu nào, bạn bấm tạo lại nhé.");
+      if (r.failed_parts > 0)
+        Alert.alert("Chưa đọc hết file", `AI đọc lỗi ${r.failed_parts} trên ${r.parts} phần của file, đề có thể thiếu một số ý. Bạn có thể tạo lại sau.`);
+      lectures.current = new Map();
       setQuiz({ title: r.title || "Trắc nghiệm", questions, key: Date.now() });
       setView("play");
     } catch (e) {
@@ -1782,12 +1926,19 @@ function QuizPanel({ api, colors }) {
       setView("input");
     }
   };
+  const replay = () => {
+    tap();
+    setQuiz((z) => ({ ...z, key: Date.now() }));
+    setView("play");
+  };
 
   if (view === "loading") {
     return (
       <View style={styles.center}>
         <ActivityIndicator color={A.quiz} size="large" />
-        <Text style={[styles.body, { color: colors.textMuted, marginTop: 12 }]}>AI đang ra đề</Text>
+        <Text style={[styles.body, { color: colors.textMuted, marginTop: 12, textAlign: "center" }]}>
+          {source === "file" ? "AI đang đọc file và ra đề, file dài có thể mất 1 đến 2 phút" : "AI đang ra đề"}
+        </Text>
       </View>
     );
   }
@@ -1801,65 +1952,159 @@ function QuizPanel({ api, colors }) {
         accent={A.quiz}
         btnBg={A.quizBg}
         btnFg={A.quizFg}
+        autoNextOnRight
+        noRetry
         onExit={() => setView("input")}
+        onComplete={(right) => {
+          setScore(right);
+          setView("cards");
+        }}
         renderPrompt={(q) => (
           <Paper style={styles.qCard} top={14 + LINE}>
             <Text style={styles.qText}>{q.q}</Text>
           </Paper>
         )}
-        renderNote={(q) => (q.explain ? <Text style={[styles.noteText, { color: colors.text }]}>{q.explain}</Text> : null)}
-        doneActions={
-          <View style={styles.rowBtns}>
-            <PrimaryBtn label="Làm lại đề" color={A.quizBg} fg={A.quizFg} onPress={() => setQuiz((z) => ({ ...z, key: Date.now() }))} />
-            <LineBtn label="Đề mới" color={A.quiz} onPress={() => setView("input")} />
-          </View>
+        renderNote={(q, correct, picked) =>
+          correct ? null : <QuizLecture key={`${quiz.key}-${q.q}`} api={api} q={q} picked={picked} colors={colors} cache={lectures} />
         }
       />
     );
   }
+  if (view === "cards" && quiz) {
+    return (
+      <FlashcardReview
+        key={`cards-${quiz.key}`}
+        quiz
+        words={quiz.questions.map((q) => ({ word: q.card?.front || q.q, meaning: q.card?.back || q.options[q.answer] }))}
+        colors={colors}
+        reduceMotion={reduceMotion}
+        onFinish={async () => setView("done")}
+      />
+    );
+  }
+  if (view === "done" && quiz) {
+    const total = quiz.questions.length;
+    const ratio = total ? score / total : 0;
+    return (
+      <View style={styles.center}>
+        <Text style={[styles.scoreBig, { color: A.quiz }]}>
+          {score}
+          <Text style={[styles.scoreOf, { color: colors.textMuted }]}>/{total}</Text>
+        </Text>
+        <Text style={[styles.h2, { color: colors.text, textAlign: "center" }]}>
+          {ratio >= 0.8 ? "Thuộc bài rồi đấy!" : ratio >= 0.5 ? "Ổn rồi, giữ nhịp này nhé" : "Làm lại một lượt nữa cho chắc nhé"}
+        </Text>
+        <Text style={[styles.body, { color: colors.textMuted, textAlign: "center" }]}>Số câu đúng, đã tổng ôn xong</Text>
+        <View style={styles.rowBtns}>
+          <PrimaryBtn label="Làm lại đề" color={A.quizBg} fg={A.quizFg} onPress={replay} />
+          <LineBtn label="Đề mới" color={A.quiz} onPress={() => setView("input")} />
+        </View>
+      </View>
+    );
+  }
+
+  const ready = source === "file" ? !!file : content.trim().length >= 2;
   return (
     <ScrollView contentContainerStyle={styles.panelScroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-      <Text style={[styles.h1, { color: colors.text }]}>Ra đề từ bài học</Text>
-      <Text style={[styles.body, { color: colors.textMuted }]}>
-        Nhập một chủ đề hoặc dán nội dung bài, AI ra câu hỏi 4 đáp án và giải thích từng câu.
-      </Text>
-      <Paper style={styles.inputPaper} top={14 + LINE}>
-        <TextInput
-          value={content}
-          onChangeText={setContent}
-          placeholder="Ví dụ: Cách mạng tháng Tám năm 1945"
-          placeholderTextColor={PAPER_MUTED}
-          multiline
-          maxLength={20000}
-          style={styles.input}
-          accessibilityLabel="Chủ đề hoặc nội dung bài học"
-        />
-      </Paper>
-      <Text style={[styles.label, { color: colors.text }]}>Số câu</Text>
-      <View style={styles.countRow}>
-        {QUIZ_COUNTS.map((n) => {
-          const on = count === n;
+      <Text style={[styles.h1, { color: colors.text }]}>Tạo trắc nghiệm từ nội dung</Text>
+      <View style={styles.srcRow}>
+        {[
+          ["text", "create-outline", "Tự viết"],
+          ["file", "document-attach-outline", "Thêm file"],
+        ].map(([k, icon, label]) => {
+          const on = source === k;
           return (
             <TouchableOpacity
-              key={n}
-              activeOpacity={0.8}
+              key={k}
+              activeOpacity={0.85}
               onPress={() => {
                 tap();
-                setCount(n);
+                setErr("");
+                setSource(k);
+                if (k === "file" && !file) pickFile();
               }}
               accessibilityRole="button"
               accessibilityState={{ selected: on }}
-              accessibilityLabel={`${n} câu`}
-              style={[styles.countTile, { borderColor: on ? A.quizBg : colors.border, backgroundColor: on ? A.quizBg : colors.card }]}
+              accessibilityLabel={label}
+              style={[styles.srcTab, { borderColor: on ? A.quizBg : colors.border, backgroundColor: on ? A.quizBg : colors.card }]}
             >
-              <Text style={[styles.countNum, { color: on ? A.quizFg : colors.text }]}>{n}</Text>
-              <Text style={[styles.countUnit, { color: on ? A.quizFg : colors.textMuted, opacity: on ? 0.8 : 1 }]}>câu</Text>
+              <Ionicons name={icon} size={18} color={on ? A.quizFg : colors.text} />
+              <Text style={[styles.srcTabText, { color: on ? A.quizFg : colors.text }]}>{label}</Text>
             </TouchableOpacity>
           );
         })}
       </View>
+
+      {source === "text" ? (
+        <>
+          <Paper style={styles.inputPaper} top={14 + LINE}>
+            <TextInput
+              value={content}
+              onChangeText={setContent}
+              placeholder="Ví dụ: Cách mạng tháng Tám năm 1945"
+              placeholderTextColor={PAPER_MUTED}
+              multiline
+              maxLength={20000}
+              style={styles.input}
+              accessibilityLabel="Chủ đề hoặc nội dung bài học"
+            />
+          </Paper>
+          <Text style={[styles.label, { color: colors.text }]}>Số câu</Text>
+          <View style={styles.countRow}>
+            {QUIZ_COUNTS.map((n) => {
+              const on = count === n;
+              return (
+                <TouchableOpacity
+                  key={String(n)}
+                  activeOpacity={0.8}
+                  onPress={() => {
+                    tap();
+                    setCount(n);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: on }}
+                  accessibilityLabel={n ? `${n} câu` : "AI tự quyết số câu"}
+                  style={[styles.countTile, { borderColor: on ? A.quizBg : colors.border, backgroundColor: on ? A.quizBg : colors.card }]}
+                >
+                  {n ? (
+                    <Text style={[styles.countNum, { color: on ? A.quizFg : colors.text }]}>{n}</Text>
+                  ) : (
+                    <Ionicons name="sparkles" size={22} color={on ? A.quizFg : colors.text} style={styles.countIcon} />
+                  )}
+                  <Text style={[styles.countUnit, { color: on ? A.quizFg : colors.textMuted, opacity: on ? 0.8 : 1 }]}>
+                    {n ? "câu" : "AI quyết"}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </>
+      ) : file ? (
+        <View style={[styles.fileChip, styles.quizFile, { borderColor: colors.border, backgroundColor: colors.card }]}>
+          <Ionicons name={fileIcon(file.name)} size={20} color={A.quiz} />
+          <Text style={[styles.fileChipText, { color: colors.text }]} numberOfLines={2}>
+            {file.name}
+          </Text>
+          <TouchableOpacity onPress={pickFile} hitSlop={8} accessibilityRole="button" accessibilityLabel="Đổi file">
+            <Text style={[styles.fileChipAct, { color: A.quiz }]}>Đổi</Text>
+          </TouchableOpacity>
+        </View>
+      ) : (
+        <TouchableOpacity
+          activeOpacity={0.85}
+          onPress={pickFile}
+          accessibilityRole="button"
+          accessibilityLabel="Chọn file đề cương hoặc tài liệu"
+          style={[styles.pickBox, { borderColor: A.quiz, backgroundColor: tint(A.quiz, 12) }]}
+        >
+          <Ionicons name="cloud-upload-outline" size={30} color={A.quiz} />
+          <Text style={[styles.pickTitle, { color: colors.text }]}>Chọn file đề cương, tài liệu</Text>
+          <Text style={[styles.small, { color: colors.textMuted, textAlign: "center" }]}>PDF, Word, Excel, ảnh chụp hoặc file chữ, tối đa 30MB</Text>
+        </TouchableOpacity>
+      )}
+
       {!!err && <Text style={[styles.err, { color: PEN_RED }]}>{err}</Text>}
-      <PrimaryBtn label="Ra đề" icon="sparkles" color={A.quizBg} fg={A.quizFg} disabled={content.trim().length < 2} onPress={create} />
+      <PrimaryBtn label="Tạo trắc nghiệm" icon="sparkles" color={A.quizBg} fg={A.quizFg} disabled={!ready} onPress={create} />
     </ScrollView>
   );
 }
@@ -2599,8 +2844,10 @@ const styles = StyleSheet.create({
   deckShine: { position: "absolute", top: 0, bottom: 0, width: 40, backgroundColor: "rgba(255,255,255,0.45)" },
   deckFoot: { flexDirection: "row", alignItems: "center", marginTop: 12, gap: 10 },
   deckStatus: { flex: 1, fontSize: 15, fontWeight: "600", color: PAPER_INK },
-  moreChip: { flexDirection: "row", alignItems: "center", gap: 4, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 8 },
-  moreChipText: { fontSize: 13, fontWeight: "800" },
+  choiceRow: { flexDirection: "row", gap: 10, marginTop: 12 },
+  choiceBtn: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, borderRadius: 14, paddingVertical: 13, paddingHorizontal: 10 },
+  choiceBtnLine: { borderWidth: 1.5, backgroundColor: "transparent" },
+  choiceText: { fontSize: 15, fontWeight: "800" },
   moreBtn: { alignSelf: "stretch" },
   moreBack: { alignSelf: "stretch", marginTop: 10 },
   deckGo: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" },
@@ -2714,6 +2961,14 @@ const styles = StyleSheet.create({
   cardHintText: { fontSize: 13, color: PAPER_MUTED, fontWeight: "600" },
   cardBack: { flex: 1, paddingLeft: 50, paddingRight: 18, paddingTop: 26, paddingBottom: 16 },
   cardBackWord: { fontFamily: SERIF, fontSize: 34, fontWeight: "700", color: PAPER_INK },
+  cardWordQuiz: { fontSize: 34, lineHeight: 42 },
+  srcRow: { flexDirection: "row", gap: 10, marginTop: 14 },
+  srcTab: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, borderWidth: 1.5, borderRadius: 14, paddingVertical: 13 },
+  srcTabText: { fontSize: 15, fontWeight: "800" },
+  pickBox: { marginTop: 16, borderWidth: 1.5, borderStyle: "dashed", borderRadius: 16, paddingVertical: 28, paddingHorizontal: 16, alignItems: "center", gap: 6 },
+  pickTitle: { fontSize: 16, fontWeight: "800", marginTop: 4 },
+  quizFile: { marginTop: 16, paddingVertical: 14 },
+  countIcon: { marginVertical: 3 },
   cardInfo: { marginTop: 8 },
   cardExample: { marginTop: 14, paddingTop: 10, borderTopWidth: 1 },
   cardExampleText: { fontFamily: SERIF, fontSize: 16, lineHeight: 23, color: PAPER_INK, fontStyle: "italic" },
