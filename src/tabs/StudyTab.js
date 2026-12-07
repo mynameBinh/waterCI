@@ -335,15 +335,24 @@ function FitBox({ children }) {
 /* ───────────────────────── Một phiên luyện (dùng chung cho từ vựng + trắc nghiệm) ───────────────────────── */
 // Hết lượt mà còn câu sai thì làm lại các câu sai tới khi đúng hết.
 // onAnswer(item, correct, round): round 0 = lượt đầu. renderPrompt(item) vẽ phần đề. renderNote(item, correct, picked) -> chữ dưới đáp án.
-// noRetry: hết lượt thì xong luôn (không bắt làm lại câu sai). startIdx / startRight / onProgress(idx, đúng): làm tiếp đề dở
-function PracticeRunner({ items, title, renderPrompt, renderNote, onAnswer, onExit, colors, accent, btnBg, btnFg, doneActions, autoNextOnRight, letters = true, doneNote, revealOnWrong = true, onComplete, fixed, noRetry, startIdx = 0, startRight = 0, onProgress }) {
-  const [queue, setQueue] = useState(items);
-  const [idx, setIdx] = useState(Math.min(startIdx, Math.max(0, items.length - 1)));
+// noRetry: hết lượt thì xong luôn (không bắt làm lại câu sai).
+// Làm tiếp đề dở: start / onProgress dùng { idx, right, round, queue, wrongs } (queue, wrongs = số thứ tự câu trong items).
+function PracticeRunner({ items, title, renderPrompt, renderNote, onAnswer, onExit, colors, accent, btnBg, btnFg, doneActions, autoNextOnRight, letters = true, doneNote, revealOnWrong = true, onComplete, fixed, noRetry, start, onProgress }) {
+  const pickIdx = (list) => (Array.isArray(list) ? list.map((i) => items[i]).filter(Boolean) : null);
+  const [queue, setQueue] = useState(() => (start?.round > 0 && pickIdx(start.queue)?.length ? pickIdx(start.queue) : items));
+  const [idx, setIdx] = useState(() => start?.idx || 0);
   const [picked, setPicked] = useState(null);
-  const [round, setRound] = useState(0);
-  const [phase, setPhase] = useState("play"); // play | retry | done
-  const wrongs = useRef([]);
-  const firstRight = useRef(startRight);
+  const [round, setRound] = useState(() => (start?.round > 0 && pickIdx(start.queue)?.length ? start.round : 0));
+  const wrongs = useRef(pickIdx(start?.wrongs) || []);
+  // dừng đúng lúc vừa hết lượt mà còn câu sai -> mở lại ở màn "làm lại câu sai"
+  const [phase, setPhase] = useState(() => (idx >= queue.length && wrongs.current.length ? "retry" : "play")); // play | retry | done
+  const firstRight = useRef(start?.right || 0);
+  const save = (st) =>
+    onProgress?.({
+      right: firstRight.current,
+      wrongs: wrongs.current.map((w) => items.indexOf(w)),
+      ...st,
+    });
   const anim = useRef(new Animated.Value(1)).current;
   const timer = useRef(null);
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -358,13 +367,13 @@ function PracticeRunner({ items, title, renderPrompt, renderNote, onAnswer, onEx
     clearTimeout(timer.current);
     pickedRef.current = null;
     setPicked(null);
-    if (round === 0) onProgress?.(idx + 1, firstRight.current);
+    save({ idx: idx + 1, round, queue: queue.map((w) => items.indexOf(w)) });
     if (idx + 1 < queue.length) setIdx(idx + 1);
     else if (wrongs.current.length && !noRetry) setPhase("retry");
     else if (onComplete) return onComplete(firstRight.current, items.length); // phần tiếp theo do màn cha vẽ (flashcard tổng kết)
     else setPhase("done");
     slideIn();
-  }, [idx, queue.length, slideIn, onComplete, items.length, noRetry, round, onProgress]);
+  }, [idx, queue, slideIn, onComplete, items, noRetry, round, onProgress]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const pickedRef = useRef(null); // state chưa kịp cập nhật khi bấm rất nhanh -> chặn bằng ref
   const pick = (k) => {
@@ -381,11 +390,13 @@ function PracticeRunner({ items, title, renderPrompt, renderNote, onAnswer, onEx
 
   const startRetry = () => {
     tap();
-    setQueue(wrongs.current);
+    const q = wrongs.current;
+    setQueue(q);
     wrongs.current = [];
     pickedRef.current = null;
     setIdx(0);
-    setRound((r) => r + 1);
+    setRound(round + 1);
+    save({ idx: 0, round: round + 1, queue: q.map((w) => items.indexOf(w)) });
     setPhase("play");
     slideIn();
   };
@@ -1834,7 +1845,7 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey }) {
 const QUIZ_COUNTS = [null, 5, 10, 15, 20]; // null = AI tự quyết
 // Đề đang làm + tiến độ lưu trong máy: chuyển tab / tắt app rồi quay lại vẫn chọn làm tiếp được
 const QUIZ_KEY = "study.quiz.v1";
-const NO_PROG = { idx: 0, right: 0, card: 0 };
+const NO_PROG = { idx: 0, right: 0, round: 0, queue: null, wrongs: [], card: 0 };
 
 // AI giảng khi chọn sai (gọi một lần mỗi câu, giữ lại nếu quay lại)
 function QuizLecture({ api, q, picked, colors, cache }) {
@@ -1911,7 +1922,7 @@ function QuizPanel({ api, colors }) {
   useEffect(() => {
     if (quiz) AsyncStorage.setItem(QUIZ_KEY, JSON.stringify({ quiz, stage, prog })).catch(() => {});
   }, [quiz, stage, prog]);
-  const onProgress = useCallback((idx, right) => setProg((p) => ({ ...p, idx, right })), []);
+  const onProgress = useCallback((st) => setProg((p) => ({ ...p, ...st })), []);
   const onCardIndex = useCallback((card) => setProg((p) => ({ ...p, card })), []);
   const unfinished = !!quiz && stage !== "done";
 
@@ -1977,7 +1988,18 @@ function QuizPanel({ api, colors }) {
   }
   if (view === "resume" && unfinished) {
     const n = quiz.questions.length;
-    const where = stage === "cards" ? `Đang tổng ôn, thẻ ${Math.min(prog.card + 1, n)} trên ${n}` : `Đã làm ${prog.idx} trên ${n} câu, đúng ${prog.right}`;
+    const retry = stage === "play" && prog.round > 0;
+    const left = retry ? (prog.queue?.length || 0) - prog.idx : 0;
+    const where =
+      stage === "cards"
+        ? `Đang tổng ôn, thẻ ${Math.min(prog.card + 1, n)} trên ${n}`
+        : retry
+          ? `Đang làm lại câu sai, còn ${Math.max(0, left)} câu`
+          : prog.idx >= n && prog.wrongs?.length
+            ? `Còn ${prog.wrongs.length} câu sai cần làm lại`
+            : `Đã làm ${prog.idx} trên ${n} câu, đúng ${prog.right}`;
+    const done = stage === "cards" ? prog.card : retry ? prog.idx : prog.idx;
+    const of = retry ? prog.queue?.length || 1 : n;
     return (
       <ScrollView contentContainerStyle={styles.panelScroll} showsVerticalScrollIndicator={false}>
         <Text style={[styles.h1, { color: colors.text }]}>Đề đang làm dở</Text>
@@ -1990,7 +2012,7 @@ function QuizPanel({ api, colors }) {
             <View
               style={[
                 styles.resumeFill,
-                { backgroundColor: A.quizBg, width: `${Math.round(((stage === "cards" ? prog.card : prog.idx) / Math.max(1, n)) * 100)}%` },
+                { backgroundColor: A.quizBg, width: `${Math.min(100, Math.round((done / Math.max(1, of)) * 100))}%` },
               ]}
             />
           </View>
@@ -2015,8 +2037,7 @@ function QuizPanel({ api, colors }) {
       <PracticeRunner
         key={quiz.key}
         items={quiz.questions}
-        startIdx={prog.idx}
-        startRight={prog.right}
+        start={prog}
         onProgress={onProgress}
         title={quiz.title}
         colors={colors}
@@ -2024,7 +2045,6 @@ function QuizPanel({ api, colors }) {
         btnBg={A.quizBg}
         btnFg={A.quizFg}
         autoNextOnRight
-        noRetry
         onExit={() => setView("resume")}
         onComplete={(right) => {
           setProg((p) => ({ ...p, right, card: 0 }));
