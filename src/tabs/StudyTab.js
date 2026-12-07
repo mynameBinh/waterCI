@@ -9,8 +9,9 @@
 // Từ vựng: tối đa 2 ngôn ngữ. Thêm ngôn ngữ qua 3 bước: ngôn ngữ -> trình độ theo chuẩn của tiếng đó (CEFR, JLPT, HSK, TOPIK...)
 // -> số từ mỗi lần (mặc định 10). Đúng -> lưu, không ra lại, 3 ngày sau vào Ôn tập (tối đa 10 từ). Sai -> làm lại cuối phiên.
 import { Ionicons } from "@expo/vector-icons";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Haptics from "expo-haptics";
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   AccessibilityInfo,
   ActivityIndicator,
@@ -33,8 +34,6 @@ import { useTheme } from "../context/ThemeContext";
 import { useApi } from "../hooks/useApi";
 
 /* ───────────────────────── Token ───────────────────────── */
-const INK = "#2B57C9"; // mực bút bi xanh: Từ vựng
-const SHEET = "#C93A62"; // mực đỏ hồng của phiếu tô trắc nghiệm
 const PAPER = "#FBFCFE"; // giấy thẻ (luôn sáng, kể cả chế độ tối: là một vật thật)
 const PAPER_INK = "#1E2633";
 const PAPER_MUTED = "#6B7385";
@@ -46,10 +45,34 @@ const RING = "#AEB7C2";
 const LINE = 26; // khoảng cách dòng kẻ = lineHeight chữ viết trên giấy
 const SERIF = Platform.select({ ios: "Georgia", android: "serif", default: "serif" });
 const LETTERS = ["A", "B", "C", "D"];
+// Đáp án đúng = lựa chọn trùng với nghĩa (lớp an toàn thứ 2, backend cũng làm vậy): AI có lúc ghi số thứ tự lệch với nghĩa.
+const normText = (t) =>
+  String(t || "")
+    .normalize("NFC")
+    .toLowerCase()
+    .replace(/[\s.,;:!?"'()[\]…·\-–—/]+/g, " ")
+    .trim();
+const fixAnswer = (w) => {
+  const m = normText(w.meaning);
+  if (!m || !Array.isArray(w.options)) return w;
+  let hit = w.options.map((o, k) => (normText(o) === m ? k : -1)).filter((k) => k >= 0);
+  if (hit.length !== 1) {
+    hit = w.options
+      .map((o, k) => {
+        const n = normText(o);
+        return n && (n.includes(m) || m.includes(n)) ? k : -1;
+      })
+      .filter((k) => k >= 0);
+  }
+  return hit.length === 1 && hit[0] !== w.answer ? { ...w, answer: hit[0] } : w;
+};
+const PREFETCH = new Map(); // bộ từ AI đã ra sẵn: key -> { promise, at }
+const PREFETCH_TTL = 6 * 60 * 60 * 1000;
+const PHONETIC_KEY = "study.showPhonetic"; // bật / tắt phiên âm trên thẻ từ (nhớ cho lần sau)
 
 const MODES = {
-  vocab: { label: "Học từ vựng", icon: "albums-outline", color: INK },
-  quiz: { label: "Tạo trắc nghiệm", icon: "checkbox-outline", color: SHEET },
+  vocab: { label: "Học từ vựng", icon: "albums-outline" },
+  quiz: { label: "Tạo trắc nghiệm", icon: "checkbox-outline" },
 };
 const ORDER = ["vocab", "quiz"];
 const GAP = 16;
@@ -58,8 +81,102 @@ const PILL_H = 54;
 const PILL_H_SMALL = 44;
 const PILL_GAP = 10;
 const DOCK_H = PILL_H + 18;
+const DOCK_DROP = 15; // hạ 2 viên ngang xuống thêm -> khung nội dung cao hơn
 
 const tint = (hex, a) => hex + Math.round(a).toString(16).padStart(2, "0");
+
+// ── 2 màu của tab lấy từ theme người dùng (không cố định) ──
+// Từ vựng = màu chủ đạo của theme; Trắc nghiệm = cùng độ đậm / độ rực nhưng lệch sắc độ 40° (màu "hàng xóm", luôn hợp nhau).
+// Độ sáng được giới hạn để chữ trắng trên nút luôn đọc được (theme vàng / cam nhạt vẫn rõ).
+const hexToHsl = (hex) => {
+  const n = parseInt(hex.slice(1, 7), 16);
+  const r = ((n >> 16) & 255) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2;
+  if (max === min) return [0, 0, l];
+  const d = max - min;
+  const sat = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  const h = max === r ? (g - b) / d + (g < b ? 6 : 0) : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [h * 60, sat, l];
+};
+const hslToHex = (h, sat, l) => {
+  const k = (n) => (n + h / 30) % 12;
+  const a = sat * Math.min(l, 1 - l);
+  const f = (n) => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+  return "#" + [f(0), f(8), f(4)].map((x) => Math.round(x * 255).toString(16).padStart(2, "0")).join("");
+};
+// độ tương phản với chữ trắng (WCAG): hạ độ sáng tới khi chữ trắng trên nút đọc rõ (>= 3.6 cho chữ to, đậm)
+const contrastWithWhite = (hex) => {
+  const n = parseInt(hex.slice(1, 7), 16);
+  const lin = (c) => (c /= 255) <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  const L = 0.2126 * lin((n >> 16) & 255) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255);
+  return 1.05 / (L + 0.05);
+};
+const readable = (h, sat, l) => {
+  let L = Math.min(l, 0.55);
+  let hex = hslToHex(h, sat, L);
+  while (contrastWithWhite(hex) < 3.6 && L > 0.25) hex = hslToHex(h, sat, (L -= 0.02));
+  return hex;
+};
+// Màu tự tính (dự phòng cho theme mới chưa có trong STUDY_PALETTES).
+const derivedAccents = (primary) => {
+  const [h, sat, l] = hexToHsl(/^#[0-9a-f]{6}/i.test(primary || "") ? primary : "#3b82f6");
+  const S = Math.min(0.78, Math.max(0.4, sat));
+  let h2 = (h + 35) % 360;
+  if (h2 >= 50 && h2 <= 110) h2 = (h + 325) % 360;
+  const v = readable(h, S, l);
+  const q = readable(h2, S, l);
+  return { vocab: { bg: v, fg: "#ffffff", ink: v }, quiz: { bg: q, fg: "#ffffff", ink: q } };
+};
+
+// Cặp màu chọn sẵn cho từng theme, riêng cho chế độ Sáng / Tối. Mỗi màu gồm:
+//   bg  : nền nút    fg : chữ trên nút (đủ tương phản với bg)
+//   ink : màu nhấn dùng làm chữ / viền trên nền thẻ của theme (sáng: đậm, tối: sáng hơn)
+// Nút "Học từ vựng" dùng màu chính của theme, nút "Tạo trắc nghiệm" dùng màu đi kèm (hồng + be, biển + cát...).
+const STUDY_PALETTES = {
+  ocean: {
+    light: { vocab: { bg: "#0284c7", fg: "#ffffff", ink: "#0369a1" }, quiz: { bg: "#ecd9b8", fg: "#5a4222", ink: "#9a6b34" } },
+    dark: { vocab: { bg: "#1b6f9e", fg: "#eaf6fd", ink: "#67d8f5" }, quiz: { bg: "#c9a774", fg: "#2b1d0b", ink: "#dcbb88" } },
+  },
+  pink: {
+    light: { vocab: { bg: "#db2777", fg: "#ffffff", ink: "#be185d" }, quiz: { bg: "#f1dfcd", fg: "#6b4434", ink: "#a46f52" } },
+    dark: { vocab: { bg: "#b8245f", fg: "#fde7f1", ink: "#f9a8d4" }, quiz: { bg: "#d6bca3", fg: "#3a2418", ink: "#e2c8b0" } },
+  },
+  yellow: {
+    light: { vocab: { bg: "#f2b632", fg: "#3b2604", ink: "#a16207" }, quiz: { bg: "#7a4a2a", fg: "#fff4e2", ink: "#7a4a2a" } },
+    dark: { vocab: { bg: "#e0a526", fg: "#2a1a02", ink: "#f6c75a" }, quiz: { bg: "#9a6038", fg: "#fff1de", ink: "#d9a174" } },
+  },
+  green: {
+    light: { vocab: { bg: "#15803d", fg: "#ffffff", ink: "#15803d" }, quiz: { bg: "#dcebd2", fg: "#2f4a2a", ink: "#4d7c3f" } },
+    dark: { vocab: { bg: "#1f7a46", fg: "#eafff1", ink: "#6fdc98" }, quiz: { bg: "#a3c595", fg: "#16260f", ink: "#b8d8aa" } },
+  },
+  purple: {
+    light: { vocab: { bg: "#7c3aed", fg: "#ffffff", ink: "#6d28d9" }, quiz: { bg: "#f3dfe6", fg: "#5e2a44", ink: "#a04f78" } },
+    dark: { vocab: { bg: "#6a3fd1", fg: "#f3ecff", ink: "#c4b5fd" }, quiz: { bg: "#cfa6bb", fg: "#2c1220", ink: "#e3bfd1" } },
+  },
+  orange: {
+    light: { vocab: { bg: "#d9510b", fg: "#ffffff", ink: "#c2410c" }, quiz: { bg: "#fbe3cc", fg: "#7a3412", ink: "#b45d22" } },
+    dark: { vocab: { bg: "#c9520f", fg: "#fff3ea", ink: "#fdba74" }, quiz: { bg: "#e2b08a", fg: "#3a1a06", ink: "#efc4a2" } },
+  },
+};
+
+// -> { vocab, quiz } (màu nhấn trên nền thẻ) + { vocabBg, vocabFg, quizBg, quizFg } (nút) + { vocabPaper, quizPaper } (trên giấy trắng)
+const studyAccents = (accentKey, isDark, primary) => {
+  const set = STUDY_PALETTES[accentKey];
+  const pal = set ? set[isDark ? "dark" : "light"] : derivedAccents(primary);
+  const paper = set ? set.light : pal; // giấy luôn trắng -> dùng màu đậm của bản Sáng
+  return {
+    vocab: pal.vocab.ink,
+    quiz: pal.quiz.ink,
+    vocabBg: pal.vocab.bg,
+    vocabFg: pal.vocab.fg,
+    quizBg: pal.quiz.bg,
+    quizFg: pal.quiz.fg,
+    vocabPaper: paper.vocab.ink,
+    quizPaper: paper.quiz.ink,
+  };
+};
+const Accent = createContext(studyAccents("ocean", false));
+const useAccent = () => useContext(Accent);
 const tap = () => Haptics.selectionAsync().catch(() => {});
 
 function useReduceMotion() {
@@ -92,7 +209,7 @@ const Paper = memo(function Paper({ children, style, ring, margin = true, lines 
 });
 
 /* ───────────────────────── Nút bấm ───────────────────────── */
-const PrimaryBtn = ({ label, icon, color, onPress, disabled, loading, style }) => (
+const PrimaryBtn = ({ label, icon, color, fg = "#fff", onPress, disabled, loading, style }) => (
   <TouchableOpacity
     activeOpacity={0.85}
     disabled={disabled || loading}
@@ -102,8 +219,8 @@ const PrimaryBtn = ({ label, icon, color, onPress, disabled, loading, style }) =
     accessibilityState={{ disabled: !!(disabled || loading) }}
     style={[styles.primaryBtn, { backgroundColor: color, opacity: disabled ? 0.4 : 1 }, style]}
   >
-    {loading ? <ActivityIndicator color="#fff" /> : icon ? <Ionicons name={icon} size={17} color="#fff" /> : null}
-    <Text style={styles.primaryBtnText}>{label}</Text>
+    {loading ? <ActivityIndicator color={fg} /> : icon ? <Ionicons name={icon} size={17} color={fg} /> : null}
+    <Text style={[styles.primaryBtnText, { color: fg }]}>{label}</Text>
   </TouchableOpacity>
 );
 
@@ -170,7 +287,7 @@ const AnswerTile = memo(function AnswerTile({ i, text, state, dim, disabled, onP
 /* ───────────────────────── Một phiên luyện (dùng chung cho từ vựng + trắc nghiệm) ───────────────────────── */
 // Hết lượt mà còn câu sai thì làm lại các câu sai tới khi đúng hết.
 // onAnswer(item, correct, round): round 0 = lượt đầu. renderPrompt(item) vẽ phần đề. renderNote(item, correct) -> chữ dưới đáp án.
-function PracticeRunner({ items, title, renderPrompt, renderNote, onAnswer, onExit, colors, accent, doneActions, autoNextOnRight }) {
+function PracticeRunner({ items, title, renderPrompt, renderNote, onAnswer, onExit, colors, accent, btnBg, btnFg, doneActions, autoNextOnRight }) {
   const [queue, setQueue] = useState(items);
   const [idx, setIdx] = useState(0);
   const [picked, setPicked] = useState(null);
@@ -190,14 +307,17 @@ function PracticeRunner({ items, title, renderPrompt, renderNote, onAnswer, onEx
 
   const next = useCallback(() => {
     clearTimeout(timer.current);
+    pickedRef.current = null;
     setPicked(null);
     if (idx + 1 < queue.length) setIdx(idx + 1);
     else setPhase(wrongs.current.length ? "retry" : "done");
     slideIn();
   }, [idx, queue.length, slideIn]);
 
+  const pickedRef = useRef(null); // state chưa kịp cập nhật khi bấm rất nhanh -> chặn bằng ref
   const pick = (k) => {
-    if (picked !== null || !item) return;
+    if (pickedRef.current === idx || picked !== null || !item) return;
+    pickedRef.current = idx;
     const correct = k === item.answer;
     setPicked(k);
     Haptics.notificationAsync(correct ? Haptics.NotificationFeedbackType.Success : Haptics.NotificationFeedbackType.Error).catch(() => {});
@@ -211,6 +331,7 @@ function PracticeRunner({ items, title, renderPrompt, renderNote, onAnswer, onEx
     tap();
     setQueue(wrongs.current);
     wrongs.current = [];
+    pickedRef.current = null;
     setIdx(0);
     setRound((r) => r + 1);
     setPhase("play");
@@ -229,7 +350,7 @@ function PracticeRunner({ items, title, renderPrompt, renderNote, onAnswer, onEx
         <Text style={[styles.h2, { color: colors.text, textAlign: "center" }]}>
           {wrongs.current.length} câu chưa đúng, làm lại ngay để nhớ lâu hơn
         </Text>
-        <PrimaryBtn label="Làm lại câu sai" icon="refresh" color={accent} onPress={startRetry} />
+        <PrimaryBtn label="Làm lại câu sai" icon="refresh" color={btnBg || accent} fg={btnFg} onPress={startRetry} />
       </Animated.View>
     );
   }
@@ -307,7 +428,7 @@ function PracticeRunner({ items, title, renderPrompt, renderNote, onAnswer, onEx
           </View>
         )}
         {answered && !(correct && autoNextOnRight) && (
-          <PrimaryBtn label={idx + 1 < queue.length ? "Câu tiếp" : "Xong lượt này"} color={accent} onPress={next} />
+          <PrimaryBtn label={idx + 1 < queue.length ? "Câu tiếp" : "Xong lượt này"} color={btnBg || accent} fg={btnFg} onPress={next} />
         )}
       </Animated.View>
     </ScrollView>
@@ -318,6 +439,7 @@ function PracticeRunner({ items, title, renderPrompt, renderNote, onAnswer, onEx
 const STEP_TITLES = ["Bạn muốn học tiếng gì?", "Chọn trình độ", "Mỗi lần học bao nhiêu từ?"];
 
 function SetupWizard({ catalog, counts, defaultCount, taken, initial, onCancel, onSave, colors }) {
+  const A = useAccent();
   const editing = !!initial?.language;
   const firstStep = editing ? 1 : 0;
   const [step, setStep] = useState(firstStep);
@@ -352,7 +474,7 @@ function SetupWizard({ catalog, counts, defaultCount, taken, initial, onCancel, 
       {back && <BackLink label={step > firstStep ? "Bước trước" : "Huỷ"} onPress={back} colors={colors} />}
       <View style={styles.stepBar}>
         {[0, 1, 2].map((i) => (
-          <View key={i} style={[styles.stepSeg, { backgroundColor: i <= step ? INK : colors.border }]} />
+          <View key={i} style={[styles.stepSeg, { backgroundColor: i <= step ? A.vocab : colors.border }]} />
         ))}
       </View>
       <Text style={[styles.stepCount, { color: colors.textMuted }]}>Bước {step + 1} trên 3</Text>
@@ -382,7 +504,7 @@ function SetupWizard({ catalog, counts, defaultCount, taken, initial, onCancel, 
                   accessibilityLabel={`${c.name}${isTaken ? ", đang học" : ""}`}
                   style={[
                     styles.langRow,
-                    { borderColor: on ? INK : colors.border, backgroundColor: on ? tint(INK, 18) : colors.card },
+                    { borderColor: on ? A.vocab : colors.border, backgroundColor: on ? tint(A.vocab, 18) : colors.card },
                     isTaken && { opacity: 0.45 },
                   ]}
                 >
@@ -418,12 +540,12 @@ function SetupWizard({ catalog, counts, defaultCount, taken, initial, onCancel, 
                     accessibilityLabel={`${lv.label}. ${lv.desc}`}
                     style={[
                       styles.levelRow,
-                      { borderColor: on ? INK : colors.border, backgroundColor: on ? tint(INK, 18) : colors.card },
+                      { borderColor: on ? A.vocab : colors.border, backgroundColor: on ? tint(A.vocab, 18) : colors.card },
                     ]}
                   >
-                    <Text style={[styles.levelKey, { color: on ? INK : colors.text }]}>{lv.label}</Text>
+                    <Text style={[styles.levelKey, { color: on ? A.vocab : colors.text }]}>{lv.label}</Text>
                     <Text style={[styles.levelDesc, { color: colors.textMuted }]}>{lv.desc}</Text>
-                    {on && <Ionicons name="checkmark" size={18} color={INK} />}
+                    {on && <Ionicons name="checkmark" size={18} color={A.vocab} />}
                   </TouchableOpacity>
                 );
               })}
@@ -450,10 +572,10 @@ function SetupWizard({ catalog, counts, defaultCount, taken, initial, onCancel, 
                     accessibilityRole="button"
                     accessibilityState={{ selected: on }}
                     accessibilityLabel={`${n} từ mỗi lần`}
-                    style={[styles.countTile, { borderColor: on ? INK : colors.border, backgroundColor: on ? INK : colors.card }]}
+                    style={[styles.countTile, { borderColor: on ? A.vocabBg : colors.border, backgroundColor: on ? A.vocabBg : colors.card }]}
                   >
-                    <Text style={[styles.countNum, { color: on ? "#fff" : colors.text }]}>{n}</Text>
-                    <Text style={[styles.countUnit, { color: on ? "rgba(255,255,255,0.8)" : colors.textMuted }]}>từ</Text>
+                    <Text style={[styles.countNum, { color: on ? A.vocabFg : colors.text }]}>{n}</Text>
+                    <Text style={[styles.countUnit, { color: on ? A.vocabFg : colors.textMuted, opacity: on ? 0.8 : 1 }]}>từ</Text>
                   </TouchableOpacity>
                 );
               })}
@@ -465,7 +587,7 @@ function SetupWizard({ catalog, counts, defaultCount, taken, initial, onCancel, 
             <PrimaryBtn
               label={editing ? "Lưu thay đổi" : "Lưu và bắt đầu"}
               icon="checkmark"
-              color={INK}
+              color={A.vocabBg} fg={A.vocabFg}
               disabled={!language || !level}
               loading={saving}
               onPress={save}
@@ -479,6 +601,7 @@ function SetupWizard({ catalog, counts, defaultCount, taken, initial, onCancel, 
 
 /* ───────────────────────── Một ngôn ngữ đang học ───────────────────────── */
 const LanguageDeck = memo(function LanguageDeck({ item, cat, onLearn, onReview, onMenu, colors }) {
+  const A = useAccent();
   const lv = cat.levels.find((l) => l.key === item.level);
   return (
     <Paper ring holeColor={colors.card} style={styles.deck}>
@@ -501,7 +624,7 @@ const LanguageDeck = memo(function LanguageDeck({ item, cat, onLearn, onReview, 
           {item.due > 0 ? <Text style={{ color: PEN_RED, fontWeight: "700" }}>, {item.due} từ đến hạn ôn</Text> : null}
         </Text>
         <View style={styles.deckBtns}>
-          <PrimaryBtn label={`Học ${item.daily_count} từ`} color={INK} onPress={onLearn} style={styles.deckBtn} />
+          <PrimaryBtn label={`Học ${item.daily_count} từ`} color={A.vocabBg} fg={A.vocabFg} onPress={onLearn} style={styles.deckBtn} />
           {item.due > 0 && (
             <LineBtn label={`Ôn ${Math.min(10, item.due)} từ`} color={PEN_RED} onPress={onReview} style={styles.deckBtn} />
           )}
@@ -512,12 +635,31 @@ const LanguageDeck = memo(function LanguageDeck({ item, cat, onLearn, onReview, 
 });
 
 /* ───────────────────────── Khung TỪ VỰNG ───────────────────────── */
-function VocabPanel({ api, colors, onLanguages }) {
-  const [view, setView] = useState("loading"); // loading | error | home | setup | fetching | play
-  const [data, setData] = useState(null);
-  const [setup, setSetup] = useState(null); // { initial } | null
+function VocabPanel({ api, colors, onLanguages, initialData, cacheKey }) {
+  const A = useAccent();
+  // Có sẵn danh sách ngôn ngữ (tab đã tải ở màn hình đầu) -> hiện ngay, cập nhật ngầm, không chờ vòng quay.
+  const hasInit = !!initialData?.catalog;
+  const [view, setView] = useState(hasInit ? (initialData.languages.length ? "home" : "setup") : "loading"); // loading | error | home | setup | fetching | play
+  const [data, setData] = useState(hasInit ? initialData : null);
+  const [setup, setSetup] = useState(hasInit && !initialData.languages.length ? { initial: null } : null); // { initial } | null
+  const busy = useRef(false);
   const [session, setSession] = useState(null);
   const [err, setErr] = useState("");
+  const [showPhonetic, setShowPhonetic] = useState(true);
+  const [peek, setPeek] = useState(null); // từ đang được xem tạm phiên âm khi phiên âm đang tắt
+
+  useEffect(() => {
+    AsyncStorage.getItem(PHONETIC_KEY)
+      .then((v) => v !== null && setShowPhonetic(v === "1"))
+      .catch(() => {});
+  }, []);
+  const togglePhonetic = () => {
+    tap();
+    setShowPhonetic((on) => {
+      AsyncStorage.setItem(PHONETIC_KEY, on ? "0" : "1").catch(() => {});
+      return !on;
+    });
+  };
 
   const load = useCallback(
     async (silent) => {
@@ -543,10 +685,45 @@ function VocabPanel({ api, colors, onLanguages }) {
     [api, onLanguages],
   );
   useEffect(() => {
-    load();
-  }, [load]);
+    load(hasInit);
+  }, [load]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ── Tải trước bộ từ: AI ra từ mất vài giây, nên chuẩn bị sẵn ngay khi mở sổ từ và ngay khi bắt đầu học
+  //    (cho lượt "Học thêm"). Giữ trong bộ nhớ (PREFETCH) theo tài khoản + ngôn ngữ + trình độ + số từ, nên đổi tab
+  //    rồi quay lại không tốn thêm lượt gọi AI. Bộ từ chỉ bị bỏ khi đổi trình độ / số từ / bỏ ngôn ngữ.
+  const ckey = useCallback((l) => `${cacheKey}|${l.language}|${l.level}|${l.daily_count}`, [cacheKey]);
+  const fetchWords = useCallback(
+    (l, exclude) =>
+      api("/api/study/vocab/session", { method: "POST", body: JSON.stringify({ language: l.language, exclude: exclude || [] }) }),
+    [api],
+  );
+  const prefetch = useCallback(
+    (l, exclude) => {
+      const k = ckey(l);
+      const c = PREFETCH.get(k);
+      if (c && Date.now() - c.at < PREFETCH_TTL) return;
+      const promise = fetchWords(l, exclude);
+      promise.catch(() => PREFETCH.get(k)?.promise === promise && PREFETCH.delete(k));
+      PREFETCH.set(k, { promise, at: Date.now() });
+    },
+    [ckey, fetchWords],
+  );
+  const takeWords = (l) => {
+    const k = ckey(l);
+    const c = PREFETCH.get(k);
+    PREFETCH.delete(k);
+    return c && Date.now() - c.at < PREFETCH_TTL ? c.promise.catch(() => fetchWords(l)) : fetchWords(l);
+  };
+  const dropPrefetch = (language) => {
+    for (const k of [...PREFETCH.keys()]) if (k.startsWith(`${cacheKey}|${language}|`)) PREFETCH.delete(k);
+  };
+  useEffect(() => {
+    data?.languages?.forEach((l) => prefetch(l));
+  }, [data, prefetch]);
 
   const start = async (lang, kind) => {
+    if (busy.current) return; // bấm 2 lần liên tiếp -> chỉ chạy 1 lần
+    busy.current = true;
     tap();
     setErr("");
     setView("fetching");
@@ -554,13 +731,16 @@ function VocabPanel({ api, colors, onLanguages }) {
       const d =
         kind === "review"
           ? await api(`/api/study/vocab/review?language=${encodeURIComponent(lang.language)}`)
-          : await api("/api/study/vocab/session", { method: "POST", body: JSON.stringify({ language: lang.language }) });
+          : await takeWords(lang);
       if (!d.words?.length) throw new Error(kind === "review" ? "Chưa có từ nào đến hạn ôn." : "AI chưa ra được từ, thử lại sau ít phút.");
-      setSession({ kind, lang, words: d.words, key: Date.now() });
+      setSession({ kind, lang, words: d.words.map(fixAnswer), key: Date.now() });
       setView("play");
+      if (kind === "learn") prefetch(lang, d.words.map((w) => w.word)); // chuẩn bị sẵn cho "Học thêm", không trùng bộ đang học
     } catch (e) {
       setErr(e.message);
       setView("home");
+    } finally {
+      busy.current = false;
     }
   };
 
@@ -596,6 +776,7 @@ function VocabPanel({ api, colors, onLanguages }) {
   const saveLanguage = async ({ language, level, daily_count }) => {
     const isNew = !setup?.initial;
     await api(`/api/study/languages/${language}`, { method: "PUT", body: JSON.stringify({ level, daily_count }) });
+    dropPrefetch(language);
     const d = await load(true);
     setSetup(null);
     setView("home");
@@ -625,6 +806,7 @@ function VocabPanel({ api, colors, onLanguages }) {
               onPress: async () => {
                 try {
                   await api(`/api/study/languages/${item.language}`, { method: "DELETE" });
+                  dropPrefetch(item.language);
                 } catch (e) {
                   setErr(e.message);
                 }
@@ -644,7 +826,7 @@ function VocabPanel({ api, colors, onLanguages }) {
   if (view === "loading" || view === "fetching") {
     return (
       <View style={styles.center}>
-        <ActivityIndicator color={INK} size="large" />
+        <ActivityIndicator color={A.vocab} size="large" />
         <Text style={[styles.body, { color: colors.textMuted, marginTop: 12 }]}>
           {view === "fetching" ? "AI đang chọn từ cho bạn" : "Đang mở sổ từ"}
         </Text>
@@ -658,7 +840,7 @@ function VocabPanel({ api, colors, onLanguages }) {
         <Text style={[styles.body, { color: colors.textMuted, textAlign: "center" }]}>
           Không tải được sổ từ. Kiểm tra mạng rồi thử lại.
         </Text>
-        <PrimaryBtn label="Thử lại" icon="refresh" color={INK} onPress={() => load()} />
+        <PrimaryBtn label="Thử lại" icon="refresh" color={A.vocabBg} fg={A.vocabFg} onPress={() => load()} />
       </View>
     );
   }
@@ -692,7 +874,9 @@ function VocabPanel({ api, colors, onLanguages }) {
         items={session.words}
         title={session.kind === "review" ? `Ôn ${cat.name.toLowerCase()}` : cat.name}
         colors={colors}
-        accent={INK}
+        accent={A.vocab}
+        btnBg={A.vocabBg}
+        btnFg={A.vocabFg}
         autoNextOnRight
         onAnswer={onAnswer}
         onExit={backHome}
@@ -702,23 +886,49 @@ function VocabPanel({ api, colors, onLanguages }) {
               <Text style={styles.headword} adjustsFontSizeToFit numberOfLines={2}>
                 {w.word}
               </Text>
-              {!!w.phonetic && <Text style={styles.phonetic}>{w.phonetic}</Text>}
+              {!!w.phonetic &&
+                (showPhonetic || peek === w.word ? (
+                  <Text style={styles.phonetic}>{w.phonetic}</Text>
+                ) : (
+                  <TouchableOpacity
+                    onPress={() => setPeek(w.word)}
+                    hitSlop={8}
+                    accessibilityRole="button"
+                    accessibilityLabel="Xem phiên âm của từ này"
+                  >
+                    <Text style={styles.phoneticHidden}>Chạm để xem phiên âm</Text>
+                  </TouchableOpacity>
+                ))}
               <Text style={styles.ask}>Nghĩa của từ này là gì?</Text>
             </View>
+            {!!w.phonetic && (
+              <TouchableOpacity
+                onPress={togglePhonetic}
+                hitSlop={8}
+                style={[styles.phoneticToggle, showPhonetic && { borderColor: tint(A.vocabPaper, 70), backgroundColor: tint(A.vocabPaper, 14) }]}
+                accessibilityRole="switch"
+                accessibilityState={{ checked: showPhonetic }}
+                accessibilityLabel="Hiện phiên âm"
+              >
+                <Ionicons name={showPhonetic ? "eye-outline" : "eye-off-outline"} size={14} color={showPhonetic ? A.vocabPaper : PAPER_MUTED} />
+                <Text style={[styles.phoneticToggleText, { color: showPhonetic ? A.vocabPaper : PAPER_MUTED }]}>Phiên âm</Text>
+              </TouchableOpacity>
+            )}
           </Paper>
         )}
         renderNote={(w) => (
           <>
             <Text style={[styles.noteText, { color: colors.text }]}>
-              <Text style={{ fontFamily: SERIF, fontWeight: "700" }}>{w.word}</Text>: {w.meaning}
+              <Text style={{ fontFamily: SERIF, fontWeight: "700" }}>{w.word}</Text>
+              {!showPhonetic && w.phonetic ? ` ${w.phonetic}` : ""}: {w.meaning}
             </Text>
             {!!w.example && <Text style={[styles.noteText, { color: colors.textMuted, fontStyle: "italic" }]}>{w.example}</Text>}
           </>
         )}
         doneActions={
           <View style={styles.rowBtns}>
-            <PrimaryBtn label="Học thêm" color={INK} onPress={() => start(session.lang, "learn")} />
-            <LineBtn label="Về sổ từ" color={INK} onPress={backHome} />
+            <PrimaryBtn label="Học thêm" color={A.vocabBg} fg={A.vocabFg} onPress={() => start(session.lang, "learn")} />
+            <LineBtn label="Về sổ từ" color={A.vocab} onPress={backHome} />
           </View>
         }
       />
@@ -756,7 +966,7 @@ function VocabPanel({ api, colors, onLanguages }) {
           accessibilityLabel="Thêm ngôn ngữ"
           style={[styles.addSlot, { borderColor: colors.border }]}
         >
-          <Ionicons name="add" size={22} color={INK} />
+          <Ionicons name="add" size={22} color={A.vocab} />
           <Text style={[styles.addText, { color: colors.text }]}>{langs.length ? "Thêm ngôn ngữ thứ hai" : "Thêm ngôn ngữ"}</Text>
         </TouchableOpacity>
       )}
@@ -767,6 +977,7 @@ function VocabPanel({ api, colors, onLanguages }) {
 /* ───────────────────────── Khung TRẮC NGHIỆM ───────────────────────── */
 const QUIZ_COUNTS = [5, 10, 15];
 function QuizPanel({ api, colors }) {
+  const A = useAccent();
   const [view, setView] = useState("input"); // input | loading | play
   const [content, setContent] = useState("");
   const [count, setCount] = useState(10);
@@ -794,7 +1005,7 @@ function QuizPanel({ api, colors }) {
   if (view === "loading") {
     return (
       <View style={styles.center}>
-        <ActivityIndicator color={SHEET} size="large" />
+        <ActivityIndicator color={A.quiz} size="large" />
         <Text style={[styles.body, { color: colors.textMuted, marginTop: 12 }]}>AI đang ra đề</Text>
       </View>
     );
@@ -806,7 +1017,9 @@ function QuizPanel({ api, colors }) {
         items={quiz.questions}
         title={quiz.title}
         colors={colors}
-        accent={SHEET}
+        accent={A.quiz}
+        btnBg={A.quizBg}
+        btnFg={A.quizFg}
         onExit={() => setView("input")}
         renderPrompt={(q) => (
           <Paper style={styles.qCard} top={14 + LINE}>
@@ -816,8 +1029,8 @@ function QuizPanel({ api, colors }) {
         renderNote={(q) => (q.explain ? <Text style={[styles.noteText, { color: colors.text }]}>{q.explain}</Text> : null)}
         doneActions={
           <View style={styles.rowBtns}>
-            <PrimaryBtn label="Làm lại đề" color={SHEET} onPress={() => setQuiz((z) => ({ ...z, key: Date.now() }))} />
-            <LineBtn label="Đề mới" color={SHEET} onPress={() => setView("input")} />
+            <PrimaryBtn label="Làm lại đề" color={A.quizBg} fg={A.quizFg} onPress={() => setQuiz((z) => ({ ...z, key: Date.now() }))} />
+            <LineBtn label="Đề mới" color={A.quiz} onPress={() => setView("input")} />
           </View>
         }
       />
@@ -856,27 +1069,27 @@ function QuizPanel({ api, colors }) {
               accessibilityRole="button"
               accessibilityState={{ selected: on }}
               accessibilityLabel={`${n} câu`}
-              style={[styles.countTile, { borderColor: on ? SHEET : colors.border, backgroundColor: on ? SHEET : colors.card }]}
+              style={[styles.countTile, { borderColor: on ? A.quizBg : colors.border, backgroundColor: on ? A.quizBg : colors.card }]}
             >
-              <Text style={[styles.countNum, { color: on ? "#fff" : colors.text }]}>{n}</Text>
-              <Text style={[styles.countUnit, { color: on ? "rgba(255,255,255,0.8)" : colors.textMuted }]}>câu</Text>
+              <Text style={[styles.countNum, { color: on ? A.quizFg : colors.text }]}>{n}</Text>
+              <Text style={[styles.countUnit, { color: on ? A.quizFg : colors.textMuted, opacity: on ? 0.8 : 1 }]}>câu</Text>
             </TouchableOpacity>
           );
         })}
       </View>
       {!!err && <Text style={[styles.err, { color: PEN_RED }]}>{err}</Text>}
-      <PrimaryBtn label="Ra đề" icon="sparkles" color={SHEET} disabled={content.trim().length < 2} onPress={create} />
+      <PrimaryBtn label="Ra đề" icon="sparkles" color={A.quizBg} fg={A.quizFg} disabled={content.trim().length < 2} onPress={create} />
     </ScrollView>
   );
 }
 
 /* ───────────────────────── Mặt thẻ của 2 nút chế độ ───────────────────────── */
 // Từ vựng: một thẻ từ có khoen, nghiêng nhẹ, nằm trên một thẻ khác.
-const VocabFace = ({ sample }) => (
+const VocabFace = ({ sample, color }) => (
   <View style={styles.faceArt} pointerEvents="none">
     <View style={[styles.faceCard, styles.faceCardBack]} />
     <View style={[styles.faceCard, { transform: [{ rotate: "-4deg" }] }]}>
-      <View style={styles.faceHole} />
+      <View style={[styles.faceHole, { backgroundColor: color }]} />
       <Text style={styles.faceWord} numberOfLines={1} adjustsFontSizeToFit>
         {sample.word}
       </Text>
@@ -889,15 +1102,15 @@ const VocabFace = ({ sample }) => (
 );
 
 // Trắc nghiệm: dải phiếu tô, mỗi câu một hàng ô tròn, đã tô một ô.
-const QuizFace = () => (
+const QuizFace = ({ color }) => (
   <View style={styles.faceArt} pointerEvents="none">
     <View style={[styles.faceCard, styles.sheet, { transform: [{ rotate: "3deg" }] }]}>
       {[1, 0, 2].map((fill, row) => (
         <View key={row} style={styles.sheetRow}>
-          <Text style={styles.sheetNum}>{row + 1}</Text>
+          <Text style={[styles.sheetNum, { color }]}>{row + 1}</Text>
           {LETTERS.map((l, c) => (
-            <View key={l} style={[styles.sheetBubble, c === fill && styles.sheetBubbleOn]}>
-              <Text style={[styles.sheetBubbleText, c === fill && { color: "#fff" }]}>{l}</Text>
+            <View key={l} style={[styles.sheetBubble, { borderColor: color }, c === fill && styles.sheetBubbleOn]}>
+              <Text style={[styles.sheetBubbleText, { color: c === fill ? "#fff" : color }]}>{l}</Text>
             </View>
           ))}
         </View>
@@ -909,10 +1122,14 @@ const QuizFace = () => (
 /* ───────────────────────── Nút chế độ (thẻ ở giữa -> viên ngang ở đáy) ───────────────────────── */
 const ModeButton = memo(function ModeButton({ k, morph, pulse, onPress, selected, caption, sample }) {
   const m = MODES[k];
+  const A = useAccent();
+  const color = A[`${k}Bg`];
+  const fg = A[`${k}Fg`];
+  const paperInk = A[`${k}Paper`];
   const cardOp = morph.interpolate({ inputRange: [0, 0.4], outputRange: [1, 0], extrapolate: "clamp" });
   const pillOp = morph.interpolate({ inputRange: [0.55, 1], outputRange: [0, 1], extrapolate: "clamp" });
   return (
-    <Animated.View style={[styles.flex, styles.btnShadow, { shadowColor: m.color, transform: [{ scale: pulse }] }]}>
+    <Animated.View style={[styles.flex, styles.btnShadow, { transform: [{ scale: pulse }] }]}>
       <Pressable
         onPress={onPress}
         accessibilityRole="button"
@@ -920,24 +1137,24 @@ const ModeButton = memo(function ModeButton({ k, morph, pulse, onPress, selected
         style={styles.flex}
       >
         {({ pressed }) => (
-          <View style={[styles.modeBtn, { backgroundColor: m.color, transform: [{ scale: pressed ? 0.97 : 1 }] }]}>
+          <View style={[styles.modeBtn, { backgroundColor: color, transform: [{ scale: pressed ? 0.97 : 1 }] }]}>
             <Animated.View pointerEvents="none" style={[styles.modeCard, { opacity: cardOp }]}>
-              {k === "vocab" ? <VocabFace sample={sample} /> : <QuizFace />}
-              <Text style={styles.modeLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
+              {k === "vocab" ? <VocabFace sample={sample} color={color} /> : <QuizFace color={paperInk} />}
+              <Text style={[styles.modeLabel, { color: fg }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
                 {m.label}
               </Text>
-              <Text style={styles.modeSub} numberOfLines={1}>
+              <Text style={[styles.modeSub, { color: fg }]} numberOfLines={1}>
                 {caption}
               </Text>
             </Animated.View>
             <Animated.View pointerEvents="none" style={[styles.modePill, { opacity: pillOp }]}>
-              <View style={styles.pillIcon}>
-                <Ionicons name={m.icon} size={16} color="#fff" />
+              <View style={[styles.pillIcon, { backgroundColor: tint(fg, 0x33) }]}>
+                <Ionicons name={m.icon} size={16} color={fg} />
               </View>
-              <Text style={styles.pillLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
+              <Text style={[styles.pillLabel, { color: fg }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
                 {m.label}
               </Text>
-              {selected && <Ionicons name="close" size={18} color="rgba(255,255,255,0.9)" />}
+              {selected && <Ionicons name="close" size={18} color={fg} />}
             </Animated.View>
           </View>
         )}
@@ -948,7 +1165,8 @@ const ModeButton = memo(function ModeButton({ k, morph, pulse, onPress, selected
 
 /* ───────────────────────── TAB ───────────────────────── */
 const StudyTab = memo(function StudyTab({ token, apiBase, authFetch, active = true, bottomPad = 110 }) {
-  const { colors } = useTheme();
+  const { colors, accentKey, isDark } = useTheme();
+  const accents = useMemo(() => studyAccents(accentKey, isDark, colors.primary), [accentKey, isDark, colors.primary]);
   const api = useApi(token, apiBase, authFetch);
   const reduceMotion = useReduceMotion();
   const [size, setSize] = useState({ w: 0, h: 0 });
@@ -1007,7 +1225,7 @@ const StudyTab = memo(function StudyTab({ token, apiBase, authFetch, active = tr
       const first = dims(ORDER[0]);
       const me = dims(k);
       const l = k === ORDER[0] ? GAP : GAP + first.w + PILL_GAP;
-      return { l, t: H - DOCK_H / 2 - me.h / 2, w: me.w, h: me.h, m: 1 };
+      return { l, t: H - DOCK_H / 2 - me.h / 2 + DOCK_DROP, w: me.w, h: me.h, m: 1 };
     },
     [W, H, bw, idleTop],
   );
@@ -1057,15 +1275,18 @@ const StudyTab = memo(function StudyTab({ token, apiBase, authFetch, active = tr
         bump(next),
         Animated.sequence([Animated.timing(frame, { toValue: 0, duration: 150, useNativeDriver: true }), showFrame]),
       ]).start();
-      setTimeout(() => setShown(next), 150);
+      setTimeout(() => modeRef.current === next && setShown(next), 150); // đã bấm sang chế độ khác thì bỏ
     } else {
       Keyboard.dismiss();
       Animated.parallel([
         Animated.timing(frame, { toValue: 0, duration: 180, useNativeDriver: true }),
         ...moveTo(null),
         Animated.timing(idle, { toValue: 1, duration: 300, delay: 200, useNativeDriver: true }),
-      ]).start(() => setShown(null));
+      // Chỉ gỡ khung khi hoạt ảnh đóng chạy XONG và vẫn đang ở màn hình đầu. Trước đây bấm mở lại khi khung đang đóng
+      // -> hoạt ảnh đóng bị ngắt nhưng vẫn gọi setShown(null) -> khung vừa mở biến mất.
+      ]).start(({ finished }) => finished && !modeRef.current && setShown(null));
     }
+    modeRef.current = next;
     setMode(next);
   };
 
@@ -1093,6 +1314,7 @@ const StudyTab = memo(function StudyTab({ token, apiBase, authFetch, active = tr
   const onLanguages = useCallback((d) => setLangInfo(d), []);
 
   return (
+    <Accent.Provider value={accents}>
     <View style={[styles.flex, { paddingBottom: bottomPad }]}>
       <View style={styles.header}>
         <Text style={[styles.headerTitle, { color: colors.text }]}>Học tập</Text>
@@ -1147,11 +1369,11 @@ const StudyTab = memo(function StudyTab({ token, apiBase, authFetch, active = tr
             {shown && (
               <Animated.View
                 pointerEvents={mode ? "auto" : "none"}
-                style={[styles.frame, { bottom: DOCK_H + 4, backgroundColor: colors.card, borderColor: colors.border }, frameStyle]}
+                style={[styles.frame, { bottom: DOCK_H + 4 - DOCK_DROP, backgroundColor: colors.card, borderColor: colors.border }, frameStyle]}
               >
-                <View style={[styles.frameEdge, { backgroundColor: MODES[shown].color }]} />
+                <View style={[styles.frameEdge, { backgroundColor: accents[`${shown}Bg`] }]} />
                 {shown === "vocab" ? (
-                  <VocabPanel api={api} colors={colors} onLanguages={onLanguages} />
+                  <VocabPanel api={api} colors={colors} onLanguages={onLanguages} initialData={langInfo} cacheKey={token} />
                 ) : (
                   <QuizPanel api={api} colors={colors} />
                 )}
@@ -1161,6 +1383,7 @@ const StudyTab = memo(function StudyTab({ token, apiBase, authFetch, active = tr
         )}
       </View>
     </View>
+    </Accent.Provider>
   );
 });
 
@@ -1174,11 +1397,11 @@ const styles = StyleSheet.create({
   idleNote: { position: "absolute", left: GAP + 2, right: GAP, fontSize: 14, lineHeight: 20 },
 
   /* nút chế độ */
-  btnShadow: { shadowOpacity: 0.35, shadowRadius: 16, shadowOffset: { width: 0, height: 10 }, borderRadius: 24 },
+  btnShadow: { shadowColor: "#000", shadowOpacity: 0.12, shadowRadius: 8, shadowOffset: { width: 0, height: 4 }, borderRadius: 24 },
   modeBtn: { flex: 1, borderRadius: 24, overflow: "hidden" },
   modeCard: { position: "absolute", left: 0, top: 0, right: 0, bottom: 0, padding: 14, justifyContent: "flex-end" },
-  modeLabel: { color: "#fff", fontSize: 19, fontWeight: "800", letterSpacing: -0.2 },
-  modeSub: { color: "rgba(255,255,255,0.78)", fontSize: 12.5, marginTop: 2, fontWeight: "600" },
+  modeLabel: { fontSize: 19, fontWeight: "800", letterSpacing: -0.2 },
+  modeSub: { opacity: 0.8, fontSize: 12.5, marginTop: 2, fontWeight: "600" },
   modePill: {
     position: "absolute",
     left: 0,
@@ -1194,12 +1417,11 @@ const styles = StyleSheet.create({
     width: 30,
     height: 30,
     borderRadius: 15,
-    backgroundColor: "rgba(255,255,255,0.2)",
     alignItems: "center",
     justifyContent: "center",
     marginRight: 10,
   },
-  pillLabel: { flex: 1, color: "#fff", fontSize: 15, fontWeight: "800" },
+  pillLabel: { flex: 1, fontSize: 15, fontWeight: "800" },
 
   /* minh hoạ trên mặt thẻ */
   faceArt: { position: "absolute", left: 14, right: 14, top: 18, height: 112 },
@@ -1215,8 +1437,8 @@ const styles = StyleSheet.create({
     paddingRight: 10,
     justifyContent: "center",
   },
-  faceCardBack: { backgroundColor: "rgba(255,255,255,0.35)", transform: [{ rotate: "5deg" }, { translateX: 6 }] },
-  faceHole: { position: "absolute", left: 10, top: 10, width: 10, height: 10, borderRadius: 5, backgroundColor: INK },
+  faceCardBack: { backgroundColor: PAPER, opacity: 0.55, transform: [{ rotate: "5deg" }, { translateX: 6 }] },
+  faceHole: { position: "absolute", left: 10, top: 10, width: 10, height: 10, borderRadius: 5 },
   faceRing: {
     position: "absolute",
     left: 12,
@@ -1231,18 +1453,17 @@ const styles = StyleSheet.create({
   faceSub: { fontSize: 12, color: PAPER_MUTED, marginTop: 2 },
   sheet: { paddingLeft: 10, justifyContent: "space-evenly", paddingVertical: 8 },
   sheetRow: { flexDirection: "row", alignItems: "center", gap: 5 },
-  sheetNum: { width: 12, fontSize: 11, fontWeight: "800", color: SHEET },
+  sheetNum: { width: 12, fontSize: 11, fontWeight: "800" },
   sheetBubble: {
     width: 20,
     height: 20,
     borderRadius: 10,
     borderWidth: 1.5,
-    borderColor: SHEET,
     alignItems: "center",
     justifyContent: "center",
   },
   sheetBubbleOn: { backgroundColor: PAPER_INK, borderColor: PAPER_INK },
-  sheetBubbleText: { fontSize: 9.5, fontWeight: "800", color: SHEET },
+  sheetBubbleText: { fontSize: 9.5, fontWeight: "800" },
 
   /* khung nội dung */
   frame: { position: "absolute", top: 4, left: GAP, right: GAP, borderRadius: 22, borderWidth: 1, overflow: "hidden" },
@@ -1322,9 +1543,26 @@ const styles = StyleSheet.create({
   progressRow: { flexDirection: "row", gap: 3, marginBottom: 16 },
   progressSeg: { flex: 1, height: 4, borderRadius: 2 },
   flashcard: { marginTop: 6 },
-  flashBody: { paddingLeft: 48, paddingRight: 18, paddingTop: 22, paddingBottom: 18, minHeight: 156, justifyContent: "center" },
+  flashBody: { paddingLeft: 48, paddingRight: 18, paddingTop: 36, paddingBottom: 18, minHeight: 156, justifyContent: "center" },
   headword: { fontFamily: SERIF, fontSize: 40, fontWeight: "700", color: PAPER_INK },
   phonetic: { fontSize: 16, color: PAPER_MUTED, marginTop: 2 },
+  phoneticHidden: { fontSize: 14, color: PAPER_MUTED, marginTop: 4, textDecorationLine: "underline", textDecorationStyle: "dotted" },
+  phoneticToggle: {
+    position: "absolute",
+    top: 10,
+    right: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: RULE,
+    backgroundColor: PAPER,
+  },
+
+  phoneticToggleText: { fontSize: 12, fontWeight: "700" },
   ask: { fontSize: 13.5, color: PAPER_MUTED, marginTop: 14 },
   qCard: { marginTop: 4 },
   qText: {
@@ -1363,7 +1601,7 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     marginTop: 16,
   },
-  primaryBtnText: { color: "#fff", fontSize: 15.5, fontWeight: "800" },
+  primaryBtnText: { fontSize: 15.5, fontWeight: "800" },
   lineBtn: {
     flexDirection: "row",
     alignItems: "center",
