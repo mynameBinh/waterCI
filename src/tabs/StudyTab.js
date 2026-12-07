@@ -10,6 +10,7 @@
 // -> số từ mỗi ngày (mặc định 10). Mỗi ngôn ngữ có sẵn một bộ từ của NGÀY (AI ra trước 00:00, backend lưu tiến độ).
 // Đúng -> cất vào sổ, 3 ngày sau vào Ôn tập. Sai -> làm lại cuối phiên. Học xong bộ của mọi ngôn ngữ = một điều kiện để chuỗi +1.
 import { Ionicons } from "@expo/vector-icons";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as DocumentPicker from "expo-document-picker";
 import { File as ExpoFile } from "expo-file-system";
 import * as Haptics from "expo-haptics";
@@ -334,15 +335,15 @@ function FitBox({ children }) {
 /* ───────────────────────── Một phiên luyện (dùng chung cho từ vựng + trắc nghiệm) ───────────────────────── */
 // Hết lượt mà còn câu sai thì làm lại các câu sai tới khi đúng hết.
 // onAnswer(item, correct, round): round 0 = lượt đầu. renderPrompt(item) vẽ phần đề. renderNote(item, correct, picked) -> chữ dưới đáp án.
-// noRetry: hết lượt thì xong luôn (không bắt làm lại câu sai)
-function PracticeRunner({ items, title, renderPrompt, renderNote, onAnswer, onExit, colors, accent, btnBg, btnFg, doneActions, autoNextOnRight, letters = true, doneNote, revealOnWrong = true, onComplete, fixed, noRetry }) {
+// noRetry: hết lượt thì xong luôn (không bắt làm lại câu sai). startIdx / startRight / onProgress(idx, đúng): làm tiếp đề dở
+function PracticeRunner({ items, title, renderPrompt, renderNote, onAnswer, onExit, colors, accent, btnBg, btnFg, doneActions, autoNextOnRight, letters = true, doneNote, revealOnWrong = true, onComplete, fixed, noRetry, startIdx = 0, startRight = 0, onProgress }) {
   const [queue, setQueue] = useState(items);
-  const [idx, setIdx] = useState(0);
+  const [idx, setIdx] = useState(Math.min(startIdx, Math.max(0, items.length - 1)));
   const [picked, setPicked] = useState(null);
   const [round, setRound] = useState(0);
   const [phase, setPhase] = useState("play"); // play | retry | done
   const wrongs = useRef([]);
-  const firstRight = useRef(0);
+  const firstRight = useRef(startRight);
   const anim = useRef(new Animated.Value(1)).current;
   const timer = useRef(null);
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -357,12 +358,13 @@ function PracticeRunner({ items, title, renderPrompt, renderNote, onAnswer, onEx
     clearTimeout(timer.current);
     pickedRef.current = null;
     setPicked(null);
+    if (round === 0) onProgress?.(idx + 1, firstRight.current);
     if (idx + 1 < queue.length) setIdx(idx + 1);
     else if (wrongs.current.length && !noRetry) setPhase("retry");
     else if (onComplete) return onComplete(firstRight.current, items.length); // phần tiếp theo do màn cha vẽ (flashcard tổng kết)
     else setPhase("done");
     slideIn();
-  }, [idx, queue.length, slideIn, onComplete, items.length, noRetry]);
+  }, [idx, queue.length, slideIn, onComplete, items.length, noRetry, round, onProgress]);
 
   const pickedRef = useRef(null); // state chưa kịp cập nhật khi bấm rất nhanh -> chặn bằng ref
   const pick = (k) => {
@@ -868,11 +870,11 @@ const InfoRow = ({ label, children, color, labelColor, big }) => (
 
 // browse: chỉ xem lại (mở từ thẻ ngôn ngữ đã xong) -> không bắt lật hết mới đi tiếp
 // quiz: thẻ tổng ôn sau khi làm xong trắc nghiệm (word = mặt trước, meaning = ý cần nhớ), màu của phần trắc nghiệm
-function FlashcardReview({ words, lang, colors, onFinish, reduceMotion, browse, quiz }) {
+function FlashcardReview({ words, lang, colors, onFinish, reduceMotion, browse, quiz, startIdx = 0, onIndex }) {
   const Acc = useAccent();
   const A = quiz ? { ...Acc, vocabBg: Acc.quizBg, vocabFg: Acc.quizFg, vocabPaper: Acc.quizPaper } : Acc;
-  const [idx, setIdx] = useState(0);
-  const [flipped, setFlipped] = useState(() => new Set());
+  const [idx, setIdx] = useState(Math.min(startIdx, Math.max(0, words.length - 1)));
+  const [flipped, setFlipped] = useState(() => new Set(Array.from({ length: Math.min(startIdx, words.length) }, (_, i) => i)));
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const flipX = useRef(new Animated.Value(1)).current; // co thẻ theo chiều ngang về 0 rồi mở ra mặt kia
@@ -908,6 +910,7 @@ function FlashcardReview({ words, lang, colors, onFinish, reduceMotion, browse, 
     flipping.current = false;
     setShowBack(false);
     setIdx(n);
+    onIndex?.(n);
     if (!reduceMotion) {
       slide.setValue(0);
       Animated.timing(slide, { toValue: 1, duration: 240, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
@@ -1829,6 +1832,9 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey }) {
 // Nguồn: tự viết (chọn số câu hoặc để AI quyết) / file (AI ra đủ câu phủ hết nội dung).
 // Đúng -> tự sang câu sau. Sai -> AI giảng lại, người dùng tự bấm "Câu tiếp". Xong hết -> tổng ôn bằng flashcard.
 const QUIZ_COUNTS = [null, 5, 10, 15, 20]; // null = AI tự quyết
+// Đề đang làm + tiến độ lưu trong máy: chuyển tab / tắt app rồi quay lại vẫn chọn làm tiếp được
+const QUIZ_KEY = "study.quiz.v1";
+const NO_PROG = { idx: 0, right: 0, card: 0 };
 
 // AI giảng khi chọn sai (gọi một lần mỗi câu, giữ lại nếu quay lại)
 function QuizLecture({ api, q, picked, colors, cache }) {
@@ -1873,15 +1879,41 @@ function QuizLecture({ api, q, picked, colors, cache }) {
 function QuizPanel({ api, colors }) {
   const A = useAccent();
   const reduceMotion = useReduceMotion();
-  const [view, setView] = useState("input"); // input | loading | play | cards | done
+  const [view, setView] = useState("boot"); // boot | resume | input | loading | run
+  const [stage, setStage] = useState("play"); // đề đang ở phần: play | cards | done
+  const [prog, setProg] = useState(NO_PROG);
   const [source, setSource] = useState("text"); // text | file
   const [content, setContent] = useState("");
   const [count, setCount] = useState(null);
   const [file, setFile] = useState(null); // { name, mime, uri, size }
   const [quiz, setQuiz] = useState(null);
-  const [score, setScore] = useState(0);
   const [err, setErr] = useState("");
   const lectures = useRef(new Map());
+
+  useEffect(() => {
+    let alive = true;
+    AsyncStorage.getItem(QUIZ_KEY)
+      .then((raw) => {
+        if (!alive) return;
+        const d = raw ? JSON.parse(raw) : null;
+        if (d?.quiz?.questions?.length) {
+          setQuiz(d.quiz);
+          setStage(d.stage || "play");
+          setProg({ ...NO_PROG, ...d.prog });
+          setView(d.stage === "done" ? "input" : "resume");
+        } else setView("input");
+      })
+      .catch(() => alive && setView("input"));
+    return () => {
+      alive = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (quiz) AsyncStorage.setItem(QUIZ_KEY, JSON.stringify({ quiz, stage, prog })).catch(() => {});
+  }, [quiz, stage, prog]);
+  const onProgress = useCallback((idx, right) => setProg((p) => ({ ...p, idx, right })), []);
+  const onCardIndex = useCallback((card) => setProg((p) => ({ ...p, card })), []);
+  const unfinished = !!quiz && stage !== "done";
 
   const pickFile = async () => {
     setErr("");
@@ -1920,7 +1952,9 @@ function QuizPanel({ api, colors }) {
         Alert.alert("Chưa đọc hết file", `AI đọc lỗi ${r.failed_parts} trên ${r.parts} phần của file, đề có thể thiếu một số ý. Bạn có thể tạo lại sau.`);
       lectures.current = new Map();
       setQuiz({ title: r.title || "Trắc nghiệm", questions, key: Date.now() });
-      setView("play");
+      setProg(NO_PROG);
+      setStage("play");
+      setView("run");
     } catch (e) {
       setErr(e.message);
       setView("input");
@@ -1929,9 +1963,43 @@ function QuizPanel({ api, colors }) {
   const replay = () => {
     tap();
     setQuiz((z) => ({ ...z, key: Date.now() }));
-    setView("play");
+    setProg(NO_PROG);
+    setStage("play");
+    setView("run");
   };
 
+  if (view === "boot") {
+    return (
+      <View style={styles.center}>
+        <ActivityIndicator color={A.quiz} />
+      </View>
+    );
+  }
+  if (view === "resume" && unfinished) {
+    const n = quiz.questions.length;
+    const where = stage === "cards" ? `Đang tổng ôn, thẻ ${Math.min(prog.card + 1, n)} trên ${n}` : `Đã làm ${prog.idx} trên ${n} câu, đúng ${prog.right}`;
+    return (
+      <ScrollView contentContainerStyle={styles.panelScroll} showsVerticalScrollIndicator={false}>
+        <Text style={[styles.h1, { color: colors.text }]}>Đề đang làm dở</Text>
+        <Paper style={styles.resumeCard} top={14 + LINE}>
+          <Text style={styles.qText} numberOfLines={3}>
+            {quiz.title}
+          </Text>
+          <Text style={[styles.resumeMeta, { color: PAPER_MUTED }]}>{where}</Text>
+          <View style={[styles.resumeBar, { backgroundColor: A.rule }]}>
+            <View
+              style={[
+                styles.resumeFill,
+                { backgroundColor: A.quizBg, width: `${Math.round(((stage === "cards" ? prog.card : prog.idx) / Math.max(1, n)) * 100)}%` },
+              ]}
+            />
+          </View>
+        </Paper>
+        <PrimaryBtn label="Tiếp tục" icon="play" color={A.quizBg} fg={A.quizFg} onPress={() => (tap(), setView("run"))} />
+        <LineBtn label="Tạo đề mới" color={A.quiz} onPress={() => (tap(), setView("input"))} style={styles.resumeNew} />
+      </ScrollView>
+    );
+  }
   if (view === "loading") {
     return (
       <View style={styles.center}>
@@ -1942,11 +2010,14 @@ function QuizPanel({ api, colors }) {
       </View>
     );
   }
-  if (view === "play" && quiz) {
+  if (view === "run" && quiz && stage === "play") {
     return (
       <PracticeRunner
         key={quiz.key}
         items={quiz.questions}
+        startIdx={prog.idx}
+        startRight={prog.right}
+        onProgress={onProgress}
         title={quiz.title}
         colors={colors}
         accent={A.quiz}
@@ -1954,10 +2025,10 @@ function QuizPanel({ api, colors }) {
         btnFg={A.quizFg}
         autoNextOnRight
         noRetry
-        onExit={() => setView("input")}
+        onExit={() => setView("resume")}
         onComplete={(right) => {
-          setScore(right);
-          setView("cards");
+          setProg((p) => ({ ...p, right, card: 0 }));
+          setStage("cards");
         }}
         renderPrompt={(q) => (
           <Paper style={styles.qCard} top={14 + LINE}>
@@ -1970,19 +2041,22 @@ function QuizPanel({ api, colors }) {
       />
     );
   }
-  if (view === "cards" && quiz) {
+  if (view === "run" && quiz && stage === "cards") {
     return (
       <FlashcardReview
         key={`cards-${quiz.key}`}
         quiz
+        startIdx={prog.card}
+        onIndex={onCardIndex}
         words={quiz.questions.map((q) => ({ word: q.card?.front || q.q, meaning: q.card?.back || q.options[q.answer] }))}
         colors={colors}
         reduceMotion={reduceMotion}
-        onFinish={async () => setView("done")}
+        onFinish={async () => setStage("done")}
       />
     );
   }
-  if (view === "done" && quiz) {
+  if (view === "run" && quiz && stage === "done") {
+    const score = prog.right;
     const total = quiz.questions.length;
     const ratio = total ? score / total : 0;
     return (
@@ -2006,6 +2080,21 @@ function QuizPanel({ api, colors }) {
   const ready = source === "file" ? !!file : content.trim().length >= 2;
   return (
     <ScrollView contentContainerStyle={styles.panelScroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+      {unfinished && (
+        <TouchableOpacity
+          activeOpacity={0.85}
+          onPress={() => (tap(), setView("resume"))}
+          accessibilityRole="button"
+          accessibilityLabel={`Tiếp tục đề đang làm dở: ${quiz.title}`}
+          style={[styles.resumeBanner, { borderColor: A.quiz, backgroundColor: tint(A.quiz, 12) }]}
+        >
+          <Ionicons name="play-circle-outline" size={20} color={A.quiz} />
+          <Text style={[styles.resumeBannerText, { color: colors.text }]} numberOfLines={1}>
+            Tiếp tục: {quiz.title}
+          </Text>
+          <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+        </TouchableOpacity>
+      )}
       <Text style={[styles.h1, { color: colors.text }]}>Tạo trắc nghiệm từ nội dung</Text>
       <View style={styles.srcRow}>
         {[
@@ -2969,6 +3058,13 @@ const styles = StyleSheet.create({
   pickTitle: { fontSize: 16, fontWeight: "800", marginTop: 4 },
   quizFile: { marginTop: 16, paddingVertical: 14 },
   countIcon: { marginVertical: 3 },
+  resumeCard: { marginTop: 16, marginBottom: 16 },
+  resumeMeta: { fontSize: 14, fontWeight: "600", marginTop: 8 },
+  resumeBar: { height: 6, borderRadius: 3, marginTop: 12, overflow: "hidden" },
+  resumeFill: { height: 6, borderRadius: 3 },
+  resumeNew: { marginTop: 10, alignSelf: "stretch" },
+  resumeBanner: { flexDirection: "row", alignItems: "center", gap: 8, borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 11, marginBottom: 14 },
+  resumeBannerText: { flex: 1, fontSize: 14, fontWeight: "700" },
   cardInfo: { marginTop: 8 },
   cardExample: { marginTop: 14, paddingTop: 10, borderTopWidth: 1 },
   cardExampleText: { fontFamily: SERIF, fontSize: 16, lineHeight: 23, color: PAPER_INK, fontStyle: "italic" },
