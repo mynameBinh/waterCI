@@ -81,7 +81,16 @@ export default function App() {
   }, []);
 
   const handleLoginSuccess = (newToken) => { setToken(newToken); checkTokenRole(newToken); };
-  const handleLogout = async () => { await AsyncStorage.removeItem('token'); setToken(null); setRole(null); };
+  const handleLogout = async () => {
+    await AsyncStorage.removeItem('token');
+    // Dữ liệu tạm của tab Học tập (đề trắc nghiệm đang làm) không để lại cho tài khoản khác
+    try {
+      const keys = await AsyncStorage.getAllKeys();
+      await AsyncStorage.multiRemove(keys.filter((k) => k.startsWith('study.quiz')));
+    } catch {}
+    setToken(null);
+    setRole(null);
+  };
 
   return (
     // 👇 Bọc ThemeProvider ôm trọn toàn bộ ứng dụng

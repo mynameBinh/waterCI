@@ -36,6 +36,7 @@ import Svg, { Path } from "react-native-svg";
 
 import { useTheme } from "../context/ThemeContext";
 import { useApi } from "../hooks/useApi";
+import { decodeJWT } from "../utils/jwt";
 
 /* ───────────────────────── Token ───────────────────────── */
 const PAPER = "#FBFCFE"; // giấy thẻ (luôn sáng, kể cả chế độ tối: là một vật thật)
@@ -1843,12 +1844,20 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey }) {
 // Nguồn: tự viết (chọn số câu hoặc để AI quyết) / file (AI ra đủ câu phủ hết nội dung).
 // Đúng -> tự sang câu sau. Sai -> AI giảng lại, người dùng tự bấm "Câu tiếp". Xong hết -> tổng ôn bằng flashcard.
 const QUIZ_COUNTS = [null, 5, 10, 15, 20]; // null = AI tự quyết
-// Đề đang làm + tiến độ lưu trong máy: chuyển tab / tắt app rồi quay lại vẫn chọn làm tiếp được
-const QUIZ_KEY = "study.quiz.v1";
+// Đề đang làm lưu TẠM trong máy (theo từng tài khoản): chuyển tab / tắt app rồi quay lại vẫn chọn làm tiếp được.
+// Tách 3 khoá: đề (ghi 1 lần khi tạo), tiến độ (vài chục byte, ghi mỗi câu), lời AI giảng (ghi khi có lời mới).
+// Giải phóng: làm xong tổng ôn / tạo đề mới / bỏ dở quá 7 ngày / đăng xuất (App.js xoá mọi khoá "study.quiz").
+const QUIZ_PREFIX = "study.quiz";
+const QUIZ_TTL = 7 * 24 * 3600 * 1000;
+const quizKeys = (owner) => {
+  const b = `${QUIZ_PREFIX}.v2:${owner || "_"}`;
+  return { deck: `${b}:deck`, prog: `${b}:prog`, lect: `${b}:lect` };
+};
+const clearQuiz = (K) => AsyncStorage.multiRemove([K.deck, K.prog, K.lect]).catch(() => {});
 const NO_PROG = { idx: 0, right: 0, round: 0, queue: null, wrongs: [], card: 0 };
 
 // AI giảng khi chọn sai (gọi một lần mỗi câu, giữ lại nếu quay lại)
-function QuizLecture({ api, q, picked, colors, cache }) {
+function QuizLecture({ api, q, picked, colors, cache, onSaved }) {
   const A = useAccent();
   const key = `${q.q}|${picked}`;
   const [text, setText] = useState(cache.current.get(key) || "");
@@ -1864,6 +1873,7 @@ function QuizLecture({ api, q, picked, colors, cache }) {
     })
       .then((r) => {
         cache.current.set(key, r.text);
+        onSaved?.();
         if (alive) setText(r.text);
       })
       .catch((e) => alive && setErr(e.message || "AI chưa giảng được"));
@@ -1887,7 +1897,7 @@ function QuizLecture({ api, q, picked, colors, cache }) {
   );
 }
 
-function QuizPanel({ api, colors }) {
+function QuizPanel({ api, colors, owner }) {
   const A = useAccent();
   const reduceMotion = useReduceMotion();
   const [view, setView] = useState("boot"); // boot | resume | input | loading | run
@@ -1900,28 +1910,45 @@ function QuizPanel({ api, colors }) {
   const [quiz, setQuiz] = useState(null);
   const [err, setErr] = useState("");
   const lectures = useRef(new Map());
+  const K = useMemo(() => quizKeys(owner), [owner]);
 
   useEffect(() => {
     let alive = true;
-    AsyncStorage.getItem(QUIZ_KEY)
-      .then((raw) => {
+    AsyncStorage.removeItem(`${QUIZ_PREFIX}.v1`).catch(() => {}); // bản cũ (không theo tài khoản)
+    AsyncStorage.multiGet([K.deck, K.prog, K.lect])
+      .then(([[, deck], [, pg], [, lect]]) => {
         if (!alive) return;
-        const d = raw ? JSON.parse(raw) : null;
-        if (d?.quiz?.questions?.length) {
+        const d = deck ? JSON.parse(deck) : null;
+        const p = pg ? JSON.parse(pg) : null;
+        const fresh = p && Date.now() - (p.at || 0) < QUIZ_TTL;
+        if (d?.quiz?.questions?.length && p && fresh && p.stage !== "done") {
+          lectures.current = new Map(Object.entries(lect ? JSON.parse(lect) : {}));
           setQuiz(d.quiz);
-          setStage(d.stage || "play");
-          setProg({ ...NO_PROG, ...d.prog });
-          setView(d.stage === "done" ? "input" : "resume");
-        } else setView("input");
+          setStage(p.stage || "play");
+          setProg({ ...NO_PROG, ...p.prog });
+          setView("resume");
+        } else {
+          if (deck || pg) clearQuiz(K); // hết hạn / đã xong / thiếu dữ liệu -> giải phóng
+          setView("input");
+        }
       })
       .catch(() => alive && setView("input"));
     return () => {
       alive = false;
     };
-  }, []);
+  }, [K]);
+  // Đề: chỉ ghi khi tạo đề / làm lại đề (quiz đổi). Tiến độ: ghi mỗi câu. Xong tổng ôn -> xoá hết.
   useEffect(() => {
-    if (quiz) AsyncStorage.setItem(QUIZ_KEY, JSON.stringify({ quiz, stage, prog })).catch(() => {});
-  }, [quiz, stage, prog]);
+    if (quiz) AsyncStorage.setItem(K.deck, JSON.stringify({ quiz })).catch(() => {});
+  }, [quiz, K]);
+  useEffect(() => {
+    if (!quiz) return;
+    if (stage === "done") clearQuiz(K);
+    else AsyncStorage.setItem(K.prog, JSON.stringify({ stage, prog, at: Date.now() })).catch(() => {});
+  }, [quiz, stage, prog, K]);
+  const saveLectures = useCallback(() => {
+    AsyncStorage.setItem(K.lect, JSON.stringify(Object.fromEntries(lectures.current))).catch(() => {});
+  }, [K]);
   const onProgress = useCallback((st) => setProg((p) => ({ ...p, ...st })), []);
   const onCardIndex = useCallback((card) => setProg((p) => ({ ...p, card })), []);
   const unfinished = !!quiz && stage !== "done";
@@ -1962,6 +1989,7 @@ function QuizPanel({ api, colors }) {
       if (r.failed_parts > 0)
         Alert.alert("Chưa đọc hết file", `AI đọc lỗi ${r.failed_parts} trên ${r.parts} phần của file, đề có thể thiếu một số ý. Bạn có thể tạo lại sau.`);
       lectures.current = new Map();
+      AsyncStorage.removeItem(K.lect).catch(() => {});
       setQuiz({ title: r.title || "Trắc nghiệm", questions, key: Date.now() });
       setProg(NO_PROG);
       setStage("play");
@@ -1974,6 +2002,7 @@ function QuizPanel({ api, colors }) {
   const replay = () => {
     tap();
     setQuiz((z) => ({ ...z, key: Date.now() }));
+    saveLectures(); // lời giảng của đề này dùng lại được khi làm lại
     setProg(NO_PROG);
     setStage("play");
     setView("run");
@@ -2056,7 +2085,7 @@ function QuizPanel({ api, colors }) {
           </Paper>
         )}
         renderNote={(q, correct, picked) =>
-          correct ? null : <QuizLecture key={`${quiz.key}-${q.q}`} api={api} q={q} picked={picked} colors={colors} cache={lectures} />
+          correct ? null : <QuizLecture key={`${quiz.key}-${q.q}`} api={api} q={q} picked={picked} colors={colors} cache={lectures} onSaved={saveLectures} />
         }
       />
     );
@@ -2493,6 +2522,7 @@ const TodayProgress = memo(function TodayProgress({ langs, catalog, loaded, redu
 /* ───────────────────────── TAB ───────────────────────── */
 const StudyTab = memo(function StudyTab({ token, apiBase, authFetch, active = true, bottomPad = 110 }) {
   const { colors, accentKey, isDark } = useTheme();
+  const owner = useMemo(() => String(decodeJWT(token || "")?.sub || ""), [token]); // đề trắc nghiệm lưu tạm theo tài khoản
   // Nền khung lấy từ bảng màu của chính theme (không tự pha từ màu chính -> lệch tông):
   //   sáng: card trắng pha 45% màu "pale" pastel của theme; tối: đúng màu card của theme (như thanh dock, các thẻ khác).
   // Giấy thẻ ngả theo màu NÚT của chế độ đang mở (Từ vựng / Trắc nghiệm, mỗi nút một màu, đổi theo theme):
@@ -2754,7 +2784,7 @@ const StudyTab = memo(function StudyTab({ token, apiBase, authFetch, active = tr
                   {shown === "vocab" ? (
                     <VocabPanel api={api} colors={colors} onLanguages={onLanguages} initialData={langInfo} cacheKey={token} />
                   ) : (
-                    <QuizPanel api={api} colors={colors} />
+                    <QuizPanel api={api} colors={colors} owner={owner} />
                   )}
                 </Accent.Provider>
               </Animated.View>
