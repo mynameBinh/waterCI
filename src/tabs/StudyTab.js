@@ -31,6 +31,8 @@ import {
   View,
 } from "react-native";
 
+import Svg, { Path } from "react-native-svg";
+
 import { parseQuizBody } from "../components/fileTools/exportMeta";
 import { useTheme } from "../context/ThemeContext";
 import { useApi } from "../hooks/useApi";
@@ -87,6 +89,7 @@ const PILL_H_SMALL = 44;
 const PILL_GAP = 10;
 const DOCK_H = PILL_H + 18;
 const DOCK_DROP = 35; // hạ 2 viên ngang xuống thêm -> khung nội dung cao hơn
+const NIB = 14; // đầu nét dạ quang (mép răng cưa)
 
 const tint = (hex, a) => hex + Math.round(a).toString(16).padStart(2, "0");
 // pha 2 màu hex (t = tỉ lệ màu b) -> hex đặc (không trong suốt, để lỗ khoen trên thẻ giấy trùng đúng màu nền khung)
@@ -909,10 +912,14 @@ function FlashcardReview({ words, lang, colors, onFinish, reduceMotion }) {
     }
   };
 
+  // backfaceVisibility không ẩn được view con trên iOS / Android (Fabric) -> mặt sau bị lật ngược đè lên mặt trước.
+  // Ẩn hiện từng mặt bằng opacity theo góc: qua 90° thì đổi mặt.
   const frontStyle = {
+    opacity: turn.interpolate({ inputRange: [0, 0.5, 0.501, 1], outputRange: [1, 1, 0, 0] }),
     transform: [{ perspective: 1000 }, { rotateY: turn.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "180deg"] }) }],
   };
   const backStyle = {
+    opacity: turn.interpolate({ inputRange: [0, 0.499, 0.5, 1], outputRange: [0, 0, 1, 1] }),
     transform: [{ perspective: 1000 }, { rotateY: turn.interpolate({ inputRange: [0, 1], outputRange: ["180deg", "360deg"] }) }],
   };
   const last = idx + 1 >= words.length;
@@ -1021,7 +1028,7 @@ const levelText = (cat, key) => {
   const label = cat.levels.find((l) => l.key === key)?.label || key;
   return label.toUpperCase().startsWith(cat.scale.toUpperCase()) ? label : `${cat.scale} ${label}`;
 };
-const LanguageDeck = memo(function LanguageDeck({ item, cat, onLearn, onReview, onMenu, colors, reduceMotion, celebrate }) {
+const LanguageDeck = memo(function LanguageDeck({ item, cat, onLearn, onReview, onMore, onMenu, colors, reduceMotion, celebrate }) {
   const A = useAccent();
   const today = item.today || { ready: false, total: item.daily_count, done: 0, finished: false };
   const total = today.total || item.daily_count;
@@ -1149,6 +1156,18 @@ const LanguageDeck = memo(function LanguageDeck({ item, cat, onLearn, onReview, 
                     <Text style={styles.reviewChipText}>Ôn {Math.min(10, item.due)}</Text>
                   </TouchableOpacity>
                 )}
+                {today.finished && onMore && (
+                  <TouchableOpacity
+                    onPress={onMore}
+                    hitSlop={8}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Học thêm ${Math.max(10, item.daily_count)} từ mới`}
+                    style={[styles.moreChip, { backgroundColor: A.vocabBg }]}
+                  >
+                    <Ionicons name="add" size={15} color={A.vocabFg} />
+                    <Text style={[styles.moreChipText, { color: A.vocabFg }]}>Thêm {Math.max(10, item.daily_count)} từ</Text>
+                  </TouchableOpacity>
+                )}
                 <View style={[styles.deckGo, { backgroundColor: today.finished ? A.rule : A.vocabBg }]}>
                   <Ionicons name={today.finished ? "repeat" : "arrow-forward"} size={20} color={today.finished ? PAPER_INK : A.vocabFg} />
                 </View>
@@ -1190,6 +1209,8 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey }) {
   const [err, setErr] = useState("");
   const [peek, setPeek] = useState(null); // từ đang hiện phiên âm (mặc định ẩn, chỉ hiện khi bấm nút Phiên âm)
   const [allDone, setAllDone] = useState(false); // vừa học xong bộ hôm nay của mọi ngôn ngữ
+  const moreRef = useRef(null); // lượt học thêm tải trước: { language, promise }
+  const sentRef = useRef(new Set()); // từ học thêm đã gửi lưu (lượt làm lại câu sai không gửi trùng)
   const [celebrate, setCelebrate] = useState(null); // ngôn ngữ vừa học xong bộ hôm nay -> đóng dấu khi về sổ từ
 
   const load = useCallback(
@@ -1299,10 +1320,66 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey }) {
     }
   };
 
+  // Học thêm sau khi xong bộ hôm nay: một lượt đúng bằng số từ mỗi ngày (file trước, hết thì AI ra bù)
+  const fetchMore = useCallback(
+    (language, exclude = []) =>
+      api("/api/study/vocab/more", { method: "POST", body: JSON.stringify({ language, exclude: exclude.slice(0, 200) }) }),
+    [api],
+  );
+  const prefetchMore = useCallback(
+    (language, exclude) => {
+      if (moreRef.current?.language === language) return;
+      const promise = fetchMore(language, exclude);
+      promise.catch(() => {
+        if (moreRef.current?.promise === promise) moreRef.current = null;
+      });
+      moreRef.current = { language, promise };
+    },
+    [fetchMore],
+  );
+  // Màn tổng kết: tải trước lượt học thêm để bấm "Tiếp tục" là vào học ngay
+  useEffect(() => {
+    if (view === "summary" && session && session.kind !== "review")
+      prefetchMore(session.lang.language, (session.all || session.words).map((w) => w.word));
+  }, [view, session, prefetchMore]);
+  const startMore = async (lang) => {
+    if (busy.current) return;
+    busy.current = true;
+    tap();
+    setErr("");
+    setAllDone(false);
+    setScore(null);
+    setView("fetching");
+    try {
+      const ready = moreRef.current?.language === lang.language ? moreRef.current.promise : null;
+      moreRef.current = null;
+      const d = await (ready || fetchMore(lang.language, (session?.all || session?.words || []).map((w) => w.word)));
+      const words = (d.words || []).map(fixAnswer);
+      if (!words.length) throw new Error("AI chưa ra được từ mới, thử lại sau ít phút.");
+      sentRef.current = new Set();
+      setPeek(null);
+      setSession({ kind: "more", lang, words, all: words, key: Date.now() });
+      setView("play");
+    } catch (e) {
+      setErr(e.message);
+      setView("home");
+    } finally {
+      busy.current = false;
+    }
+  };
+
   const onAnswer = useCallback(
     (w, correct, round) => {
       if (!session) return;
-      if (session.kind === "learn") {
+      if (session.kind === "more") {
+        if (!correct || sentRef.current.has(w.word)) return; // đúng mới lưu là đã thuộc (không ra lại, 3 ngày sau ôn)
+        sentRef.current.add(w.word);
+        const { word, meaning, phonetic, example, example_vi, origin, memo, options, answer } = w;
+        api("/api/study/vocab/learned", {
+          method: "POST",
+          body: JSON.stringify({ language: session.lang.language, word, meaning, phonetic, example, example_vi, origin, memo, options, answer }),
+        }).catch(() => sentRef.current.delete(w.word));
+      } else if (session.kind === "learn") {
         if (!correct || w.done) return; // sai -> làm lại cuối phiên; từ đã xong (ôn lại bộ) -> không cần gửi
         api("/api/study/vocab/today/answer", {
           method: "POST",
@@ -1350,6 +1427,11 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey }) {
         body: JSON.stringify({ name: file.name, mime: file.mime, data }),
       });
       setStatus?.(`Đã lấy ${r.added} từ mới từ file, đang chuẩn bị bộ từ…`);
+      if (r.failed_parts > 0)
+        Alert.alert(
+          "Chưa đọc hết file",
+          `AI đọc lỗi ${r.failed_parts} trên ${r.parts} đoạn của file. Bạn tải lại đúng file đó để lấy nốt, từ đã có sẽ không bị trùng.`,
+        );
     }
     dropPrefetch(language);
     const d = await load(true);
@@ -1451,12 +1533,13 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey }) {
         lang={session.lang.language}
         colors={colors}
         reduceMotion={reduceMotion}
-        onFinish={completeToday}
+        onFinish={session.kind === "more" ? async () => setView("summary") : completeToday}
       />
     );
   }
   if (view === "summary" && session) {
     const ratio = score?.total ? score.right / score.total : 1;
+    const moreCount = Math.max(10, data?.languages.find((l) => l.language === session.lang.language)?.daily_count || session.words.length);
     return (
       <View style={styles.center}>
         {score ? (
@@ -1481,7 +1564,20 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey }) {
             </Text>
           </View>
         )}
-        <PrimaryBtn label="Về sổ từ" color={A.vocabBg} fg={A.vocabFg} onPress={backHome} />
+        {session.kind === "more" && (
+          <Text style={[styles.body, { color: colors.textMuted, textAlign: "center" }]}>
+            Đã học thêm {session.words.length} từ mới, 3 ngày sau sẽ có lượt ôn.
+          </Text>
+        )}
+        <PrimaryBtn
+          label={`Tiếp tục ${moreCount} từ mới`}
+          icon="add"
+          color={A.vocabBg}
+          fg={A.vocabFg}
+          onPress={() => startMore(session.lang)}
+          style={styles.moreBtn}
+        />
+        <LineBtn label="Về sổ từ" color={colors.textMuted} onPress={backHome} style={styles.moreBack} />
       </View>
     );
   }
@@ -1491,7 +1587,9 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey }) {
       <PracticeRunner
         key={session.key}
         items={session.words}
-        title={session.kind === "review" ? `Ôn ${cat.name.toLowerCase()}` : `${cat.name} hôm nay`}
+        title={
+          session.kind === "review" ? `Ôn ${cat.name.toLowerCase()}` : session.kind === "more" ? `${cat.name}, từ mới thêm` : `${cat.name} hôm nay`
+        }
         colors={colors}
         accent={A.vocab}
         btnBg={A.vocabBg}
@@ -1535,8 +1633,8 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey }) {
             )}
           </Paper>
         )}
-        revealOnWrong={session.kind !== "learn"}
-        onComplete={session.kind === "learn" ? onPlayComplete : undefined}
+        revealOnWrong={session.kind === "review"}
+        onComplete={session.kind !== "review" ? onPlayComplete : undefined}
         renderNote={(w, correct) =>
           correct ? (
             // Đúng: Hán Việt / gốc từ -> Dịch -> ví dụ kèm tiếng Việt
@@ -1556,7 +1654,7 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey }) {
                 </View>
               )}
             </>
-          ) : session.kind === "learn" ? (
+          ) : session.kind !== "review" ? (
             // Sai: không lộ nghĩa (sẽ chọn lại cuối lượt), chỉ đưa thông tin giúp nhớ
             <>
               {!!w.phonetic && (
@@ -1632,6 +1730,7 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey }) {
           celebrate={celebrate === l.language}
           onLearn={() => start(l, "learn")}
           onReview={() => start(l, "review")}
+          onMore={() => startMore(l)}
           onMenu={() => openMenu(l)}
         />
       ))}
@@ -1845,6 +1944,198 @@ const ModeButton = memo(function ModeButton({ k, morph, pulse, onPress, selected
   );
 });
 
+/* ───────────────────────── Khung "Hôm nay đã học": thanh tô dạ quang ───────────────────────── */
+// Nước = sóng, Task = sọc chéo; Học tập = mỗi ngôn ngữ một hàng ô (mỗi ô = một từ), nét bút dạ quang tô dần qua các ô,
+// cây bút chạy theo mép nét tô và khẽ nhún như đang tô. Xong cả ngày -> đóng dấu như trên sổ thẻ từ.
+const TRACK_H = 30;
+const NIB_PATH = (() => {
+  const steps = 4, sh = TRACK_H / steps;
+  let d = `M 0 0 L ${NIB * 0.55} 0`;
+  for (let i = 1; i <= steps; i++) d += ` L ${i % 2 ? NIB : NIB * 0.35} ${(i - 0.5) * sh} L ${NIB * 0.6} ${i * sh}`;
+  return d + ` L 0 ${TRACK_H} Z`;
+})();
+
+const HiliteTrack = memo(function HiliteTrack({ flag, done, total, finished, loaded, reduceMotion, delay, colors, trackBg, divider }) {
+  const A = useAccent();
+  const [w, setW] = useState(0);
+  const ratio = finished ? 1 : total ? Math.min(1, done / total) : 0;
+  const prog = useRef(new Animated.Value(0)).current;
+  const bob = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    if (!loaded) return;
+    if (reduceMotion) prog.setValue(ratio);
+    else Animated.timing(prog, { toValue: ratio, duration: 1100, delay, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+  }, [ratio, loaded, reduceMotion, prog, delay]);
+
+  const writing = loaded && !reduceMotion && !finished;
+  useEffect(() => {
+    if (!writing) return;
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(bob, { toValue: 1, duration: 480, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+        Animated.timing(bob, { toValue: 0, duration: 480, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+        Animated.delay(1000),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [writing, bob]);
+
+  const span = w + NIB;
+  const fillX = prog.interpolate({ inputRange: [0, 1], outputRange: [-span, 0] });
+  const penX = prog.interpolate({ inputRange: [0, 1], outputRange: [-2, Math.max(0, w - 4)] });
+  const cells = Math.min(total, 50);
+
+  return (
+    <View style={styles.trackRow}>
+      <Text style={styles.trackFlag}>{flag}</Text>
+      <View style={styles.flex} onLayout={(e) => setW(Math.round(e.nativeEvent.layout.width))}>
+        <View style={[styles.track, { backgroundColor: trackBg }]}>
+          {w > 0 && (
+            <Animated.View pointerEvents="none" style={[styles.trackFill, { width: span, transform: [{ translateX: fillX }] }]}>
+              <View style={[styles.flex, { backgroundColor: A.vocabBg }]} />
+              <Svg width={NIB} height={TRACK_H}>
+                <Path d={NIB_PATH} fill={A.vocabBg} />
+              </Svg>
+            </Animated.View>
+          )}
+          {cells > 1 &&
+            Array.from({ length: cells - 1 }, (_, i) => (
+              <View key={i} pointerEvents="none" style={[styles.trackTick, { left: `${((i + 1) / cells) * 100}%`, backgroundColor: divider }]} />
+            ))}
+        </View>
+        {w > 0 && writing && (
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.trackPen,
+              {
+                transform: [
+                  { translateX: penX },
+                  { translateY: bob.interpolate({ inputRange: [0, 1], outputRange: [0, -4] }) },
+                  { rotate: bob.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "-10deg"] }) },
+                ],
+              },
+            ]}
+          >
+            <Ionicons name="pencil" size={22} color={colors.text} />
+          </Animated.View>
+        )}
+      </View>
+      <Text style={[styles.trackCount, { color: finished ? colors.primary : colors.textMuted }]}>
+        {finished ? "Xong" : `${done}/${total}`}
+      </Text>
+    </View>
+  );
+});
+
+const TodayProgress = memo(function TodayProgress({ langs, catalog, loaded, reduceMotion, onPress, note, colors, isDark, onLayout }) {
+  const A = useAccent();
+  const total = langs.reduce((s, l) => s + (l.today?.total || l.daily_count || 0), 0);
+  const done = langs.reduce((s, l) => s + Math.min(l.today?.done || 0, l.today?.total || l.daily_count || 0), 0);
+  const finished = langs.length > 0 && langs.every((l) => l.today?.finished);
+  const ratio = finished ? 1 : total ? Math.min(1, done / total) : 0;
+
+  const count = useRef(new Animated.Value(0)).current; // số % nhảy dần cùng nét tô
+  const stamp = useRef(new Animated.Value(finished ? 1 : 0)).current;
+  const press = useRef(new Animated.Value(1)).current;
+  const [shownPct, setShownPct] = useState(0);
+  const wasFinished = useRef(finished);
+
+  useEffect(() => {
+    const id = count.addListener(({ value }) => setShownPct(Math.round(value * 100)));
+    return () => count.removeListener(id);
+  }, [count]);
+  useEffect(() => {
+    if (!loaded) return;
+    if (reduceMotion) count.setValue(ratio);
+    else Animated.timing(count, { toValue: ratio, duration: 1100, delay: 180, easing: Easing.out(Easing.cubic), useNativeDriver: false }).start();
+  }, [ratio, loaded, reduceMotion, count]);
+  useEffect(() => {
+    if (finished && !wasFinished.current) {
+      stamp.setValue(0);
+      if (reduceMotion) stamp.setValue(1);
+      else Animated.spring(stamp, { toValue: 1, friction: 5, tension: 140, useNativeDriver: true, delay: 1000 }).start();
+    } else stamp.setValue(finished ? 1 : 0);
+    wasFinished.current = finished;
+  }, [finished, stamp, reduceMotion]);
+
+  const sink = (v) => !reduceMotion && Animated.spring(press, { toValue: v, friction: 7, tension: 220, useNativeDriver: true }).start();
+  const trackBg = mix(A.frame, A.vocabBg, isDark ? 0.22 : 0.14);
+  const divider = mix(A.frame, A.vocabBg, isDark ? 0.08 : 0.04);
+
+  return (
+    <Animated.View onLayout={onLayout} style={[styles.btnShadow, { transform: [{ scale: press }] }]}>
+      <Pressable
+        onPress={onPress}
+        onPressIn={() => sink(0.98)}
+        onPressOut={() => sink(1)}
+        accessibilityRole="button"
+        accessibilityLabel={`Hôm nay đã học ${done} trên ${total} từ. ${note}. Chạm để học từ vựng`}
+        style={[styles.progCard, { backgroundColor: A.frame, borderColor: colors.border }]}
+      >
+        <View style={[styles.frameEdge, { backgroundColor: A.vocabBg }]} />
+        <View style={styles.progHead}>
+          <View style={styles.flex}>
+            <Text style={[styles.progTitle, { color: colors.textMuted }]}>Hôm nay đã học</Text>
+            <Text numberOfLines={1}>
+              <Text style={[styles.progNum, { color: colors.text }]}>{done}</Text>
+              <Text style={[styles.progOf, { color: colors.textMuted }]}> / {total} từ</Text>
+            </Text>
+          </View>
+          {finished ? (
+            <Animated.View
+              style={[
+                styles.stamp,
+                styles.progStamp,
+                { opacity: stamp, transform: [{ rotate: "-12deg" }, { scale: stamp.interpolate({ inputRange: [0, 1], outputRange: [1.8, 1] }) }] },
+              ]}
+            >
+              <Ionicons name="checkmark" size={16} color={PEN_RED} />
+              <Text style={styles.stampText}>Xong{"\n"}hôm nay</Text>
+            </Animated.View>
+          ) : (
+            <Text style={[styles.progPct, { color: colors.primary }]}>{shownPct}%</Text>
+          )}
+        </View>
+
+        {langs.length > 0 && (
+          <View style={styles.trackList}>
+            {langs.map((l, i) => {
+              const t = l.today?.total || l.daily_count || 0;
+              return (
+                <HiliteTrack
+                  key={l.language}
+                  flag={catalog[l.language]?.flag || "📘"}
+                  done={Math.min(l.today?.done || 0, t)}
+                  total={t}
+                  finished={!!l.today?.finished}
+                  loaded={loaded}
+                  reduceMotion={reduceMotion}
+                  delay={180 + i * 160}
+                  colors={colors}
+                  trackBg={trackBg}
+                  divider={divider}
+                />
+              );
+            })}
+          </View>
+        )}
+
+        {!!note && (
+          <View style={styles.progFoot}>
+            <Text style={[styles.progNote, { color: colors.textMuted }]} numberOfLines={2}>
+              {note}
+            </Text>
+            <Ionicons name="arrow-forward" size={16} color={colors.textMuted} />
+          </View>
+        )}
+      </Pressable>
+    </Animated.View>
+  );
+});
+
 /* ───────────────────────── TAB ───────────────────────── */
 const StudyTab = memo(function StudyTab({ token, apiBase, authFetch, active = true, bottomPad = 110 }) {
   const { colors, accentKey, isDark } = useTheme();
@@ -1869,6 +2160,7 @@ const StudyTab = memo(function StudyTab({ token, apiBase, authFetch, active = tr
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [mode, setMode] = useState(null); // null | "vocab" | "quiz"
   const [shown, setShown] = useState(null); // chế độ đang vẽ trong khung (giữ lại lúc khung đang đóng)
+  const [progH, setProgH] = useState(176); // chiều cao thật của khung "Hôm nay đã học" (đo lúc vẽ)
   const [langInfo, setLangInfo] = useState(null); // /api/study/languages: ghi chú dưới 2 thẻ + chữ mẫu trên thẻ từ
 
   // Mỗi nút: l/t/w/h/m chạy bằng JS (đổi được kích thước), pulse chạy native.
@@ -1893,7 +2185,9 @@ const StudyTab = memo(function StudyTab({ token, apiBase, authFetch, active = tr
 
   const { w: W, h: H } = size;
   const bw = W ? (W - GAP * 3) / 2 : 0;
-  const idleTop = H ? Math.max(8, H * 0.42 - BTN_H / 2) : 0;
+  // nhóm [khung tiến độ + 2 thẻ] canh giữa hơi lệch lên
+  const progTop = H ? Math.max(6, H * 0.45 - (progH + GAP + BTN_H) / 2) : 0;
+  const idleTop = progTop + progH + GAP;
 
   // Lấy tình hình ngôn ngữ khi mở tab (ở màn hình đầu)
   useEffect(() => {
@@ -1934,6 +2228,16 @@ const StudyTab = memo(function StudyTab({ token, apiBase, authFetch, active = tr
       ["l", "t", "w", "h", "m"].forEach((p) => btn[k][p].setValue(t[p]));
     });
   }, [W, H]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // khung tiến độ đổi cao (thêm / bớt ngôn ngữ, dữ liệu về) -> 2 thẻ trượt theo
+  useEffect(() => {
+    if (!W || modeRef.current) return;
+    ORDER.forEach((k) => {
+      const t = target(k, null);
+      if (reduceMotion) btn[k].t.setValue(t.t);
+      else Animated.spring(btn[k].t, { toValue: t.t, friction: 9, tension: 60, useNativeDriver: false }).start();
+    });
+  }, [idleTop]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const moveTo = (m) =>
     ORDER.flatMap((k) => {
@@ -1987,7 +2291,7 @@ const StudyTab = memo(function StudyTab({ token, apiBase, authFetch, active = tr
     setMode(next);
   };
 
-  // Chữ trên 2 thẻ + ghi chú dưới thẻ, theo dữ liệu thật
+  // Chữ trên 2 thẻ + ghi chú trong khung tiến độ, theo dữ liệu thật
   const langs = langInfo?.languages || [];
   const catalog = langInfo?.catalog || {};
   const firstLang = langs[0] && catalog[langs[0].language];
@@ -2031,14 +2335,32 @@ const StudyTab = memo(function StudyTab({ token, apiBase, authFetch, active = tr
       >
         {W > 0 && (
           <>
-            {!!idleNote && (
-              <Animated.Text
-                pointerEvents="none"
-                style={[styles.idleNote, { color: colors.textMuted, top: idleTop + BTN_H + 22, opacity: idle }]}
-              >
-                {idleNote}
-              </Animated.Text>
-            )}
+            <Animated.View
+              pointerEvents={mode ? "none" : "box-none"}
+              style={[
+                styles.progWrap,
+                {
+                  top: progTop,
+                  opacity: Animated.multiply(idle, intro),
+                  transform: [{ translateY: Animated.add(intro.interpolate({ inputRange: [0, 1], outputRange: [16, 0] }), idle.interpolate({ inputRange: [0, 1], outputRange: [-24, 0] })) }],
+                },
+              ]}
+            >
+              <TodayProgress
+                langs={langs}
+                catalog={catalog}
+                loaded={!!langInfo}
+                reduceMotion={reduceMotion}
+                note={idleNote || "Đang mở sổ từ..."}
+                colors={colors}
+                isDark={isDark}
+                onPress={() => go("vocab")}
+                onLayout={(e) => {
+                  const h = Math.round(e.nativeEvent.layout.height);
+                  if (h && h !== progH) setProgH(h);
+                }}
+              />
+            </Animated.View>
 
             {ORDER.map((k) => (
               // lớp ngoài (native): hiện ra khi mở tab; lớp trong (JS): vị trí + kích thước để biến hình
@@ -2112,7 +2434,24 @@ const styles = StyleSheet.create({
   header: { paddingHorizontal: 20, paddingTop: 10, paddingBottom: 6 },
   headerTitle: { fontSize: 30, fontWeight: "800", letterSpacing: -0.4 },
   headerSub: { fontSize: 15, marginTop: 2 },
-  idleNote: { position: "absolute", left: GAP + 2, right: GAP, fontSize: 14, lineHeight: 20 },
+  progWrap: { position: "absolute", left: GAP, right: GAP },
+  progCard: { borderRadius: 24, borderWidth: 1, overflow: "hidden", paddingHorizontal: 20, paddingTop: 18, paddingBottom: 16 },
+  progHead: { flexDirection: "row", alignItems: "center", minHeight: 78 },
+  progTitle: { fontSize: 14, fontWeight: "700", letterSpacing: 0.2 },
+  progNum: { fontSize: 46, fontWeight: "900", letterSpacing: -1.5 },
+  progOf: { fontSize: 18, fontWeight: "700" },
+  progPct: { fontSize: 36, fontWeight: "900", letterSpacing: -1.2, marginLeft: 8 },
+  progStamp: { position: "relative", top: 0, right: 0, width: 74, height: 74, borderRadius: 37 },
+  trackList: { gap: 12, marginTop: 10 },
+  trackRow: { flexDirection: "row", alignItems: "center", gap: 10 },
+  trackFlag: { fontSize: 20, width: 26, textAlign: "center" },
+  track: { height: TRACK_H, borderRadius: 10, overflow: "hidden" },
+  trackFill: { position: "absolute", top: 0, left: 0, bottom: 0, flexDirection: "row" },
+  trackTick: { position: "absolute", top: 7, bottom: 7, width: 1.5, marginLeft: -0.75, borderRadius: 1 },
+  trackPen: { position: "absolute", left: 0, top: -12 },
+  trackCount: { fontSize: 15, fontWeight: "800", minWidth: 44, textAlign: "right" },
+  progFoot: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 14 },
+  progNote: { flex: 1, fontSize: 13.5, lineHeight: 19, fontWeight: "500" },
 
   /* nút chế độ */
   btnShadow: { shadowColor: "#000", shadowOpacity: 0.12, shadowRadius: 8, shadowOffset: { width: 0, height: 4 }, borderRadius: 24 },
@@ -2260,6 +2599,10 @@ const styles = StyleSheet.create({
   deckShine: { position: "absolute", top: 0, bottom: 0, width: 40, backgroundColor: "rgba(255,255,255,0.45)" },
   deckFoot: { flexDirection: "row", alignItems: "center", marginTop: 12, gap: 10 },
   deckStatus: { flex: 1, fontSize: 15, fontWeight: "600", color: PAPER_INK },
+  moreChip: { flexDirection: "row", alignItems: "center", gap: 4, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 8 },
+  moreChipText: { fontSize: 13, fontWeight: "800" },
+  moreBtn: { alignSelf: "stretch" },
+  moreBack: { alignSelf: "stretch", marginTop: 10 },
   deckGo: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" },
   reviewChip: {
     flexDirection: "row",
