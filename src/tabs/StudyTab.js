@@ -10,6 +10,8 @@
 // -> số từ mỗi ngày (mặc định 10). Mỗi ngôn ngữ có sẵn một bộ từ của NGÀY (AI ra trước 00:00, backend lưu tiến độ).
 // Đúng -> cất vào sổ, 3 ngày sau vào Ôn tập. Sai -> làm lại cuối phiên. Học xong bộ của mọi ngôn ngữ = một điều kiện để chuỗi +1.
 import { Ionicons } from "@expo/vector-icons";
+import * as DocumentPicker from "expo-document-picker";
+import { File as ExpoFile } from "expo-file-system";
 import * as Haptics from "expo-haptics";
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -87,6 +89,14 @@ const DOCK_H = PILL_H + 18;
 const DOCK_DROP = 35; // hạ 2 viên ngang xuống thêm -> khung nội dung cao hơn
 
 const tint = (hex, a) => hex + Math.round(a).toString(16).padStart(2, "0");
+// pha 2 màu hex (t = tỉ lệ màu b) -> hex đặc (không trong suốt, để lỗ khoen trên thẻ giấy trùng đúng màu nền khung)
+const mix = (a, b, t) => {
+  const ok = (h) => /^#[0-9a-f]{6}/i.test(h || "");
+  if (!ok(a) || !ok(b)) return a;
+  const pa = parseInt(a.slice(1, 7), 16), pb = parseInt(b.slice(1, 7), 16);
+  const ch = (sh) => Math.round(((pa >> sh) & 255) * (1 - t) + ((pb >> sh) & 255) * t);
+  return "#" + [16, 8, 0].map((sh) => ch(sh).toString(16).padStart(2, "0")).join("");
+};
 
 // ── 2 màu của tab lấy từ theme người dùng (không cố định) ──
 // Từ vựng = màu chủ đạo của theme; Trắc nghiệm = cùng độ đậm / độ rực nhưng lệch sắc độ 40° (màu "hàng xóm", luôn hợp nhau).
@@ -178,7 +188,7 @@ const studyAccents = (accentKey, isDark, primary) => {
     quizPaper: paper.quiz.ink,
   };
 };
-const Accent = createContext(studyAccents("ocean", false));
+const Accent = createContext({ ...studyAccents("ocean", false), frame: "#ffffff", paper: PAPER, rule: RULE });
 const useAccent = () => useContext(Accent);
 const tap = () => Haptics.selectionAsync().catch(() => {});
 
@@ -193,17 +203,18 @@ function useReduceMotion() {
 }
 
 /* ───────────────────────── Giấy kẻ dòng ───────────────────────── */
-const Paper = memo(function Paper({ children, style, ring, margin = true, lines = true, top = LINE + 14, holeColor }) {
+const Paper = memo(function Paper({ children, style, ring, margin = true, lines = true, top = LINE + 14, holeColor, fill }) {
+  const A = useAccent();
   const [h, setH] = useState(0);
   const count = lines && h ? Math.max(0, Math.floor((h - top) / LINE)) : 0;
   return (
     <View style={[styles.paperWrap, style]}>
-      <View style={styles.paper} onLayout={(e) => setH(e.nativeEvent.layout.height)}>
+      <View style={[styles.paper, fill && styles.flex, { backgroundColor: A.paper }]} onLayout={(e) => setH(e.nativeEvent.layout.height)}>
         {Array.from({ length: count }, (_, i) => (
-          <View key={i} pointerEvents="none" style={[styles.rule, { top: top + i * LINE }]} />
+          <View key={i} pointerEvents="none" style={[styles.rule, { top: top + i * LINE, backgroundColor: A.rule }]} />
         ))}
         {margin && <View pointerEvents="none" style={styles.marginLine} />}
-        {ring && <View pointerEvents="none" style={[styles.hole, { backgroundColor: holeColor }]} />}
+        {ring && <View pointerEvents="none" style={[styles.hole, { backgroundColor: holeColor || A.frame }]} />}
         {children}
       </View>
       {ring && <View pointerEvents="none" style={styles.ring} />}
@@ -248,7 +259,7 @@ const BackLink = ({ label, onPress, colors }) => (
 );
 
 /* ───────────────────────── Ô đáp án: ô tròn như phiếu tô ───────────────────────── */
-const AnswerTile = memo(function AnswerTile({ i, text, state, dim, disabled, onPress, colors, accent, letter = true }) {
+const AnswerTile = memo(function AnswerTile({ i, text, state, dim, disabled, onPress, colors, accent, letter = true, compact }) {
   const press = useRef(new Animated.Value(1)).current;
   const to = (val) => Animated.spring(press, { toValue: val, friction: 7, tension: 220, useNativeDriver: true }).start();
   const right = state === "right";
@@ -267,6 +278,7 @@ const AnswerTile = memo(function AnswerTile({ i, text, state, dim, disabled, onP
         accessibilityState={{ disabled: !!disabled, selected: right || wrong }}
         style={[
           styles.tile,
+          compact && styles.tileCompact,
           {
             backgroundColor: right ? HILITE : colors.card,
             borderColor: right ? HILITE : wrong ? PEN_RED : colors.border,
@@ -285,7 +297,8 @@ const AnswerTile = memo(function AnswerTile({ i, text, state, dim, disabled, onP
             { color: right ? PAPER_INK : wrong ? PEN_RED : colors.text },
             wrong && styles.strike,
           ]}
-          numberOfLines={4}
+          numberOfLines={compact ? 2 : 4}
+          adjustsFontSizeToFit={compact}
         >
           {text}
         </Text>
@@ -297,10 +310,29 @@ const AnswerTile = memo(function AnswerTile({ i, text, state, dim, disabled, onP
   );
 });
 
+// Vùng co giãn lấp chỗ trống; chỉ cho cuộn khi nội dung thật sự dài hơn chỗ (máy màn nhỏ)
+function FitBox({ children }) {
+  const [boxH, setBoxH] = useState(0);
+  const [contentH, setContentH] = useState(0);
+  const over = boxH > 0 && contentH > boxH + 1;
+  return (
+    <View style={styles.flex} onLayout={(e) => setBoxH(e.nativeEvent.layout.height)}>
+      <ScrollView
+        scrollEnabled={over}
+        bounces={false}
+        showsVerticalScrollIndicator={over}
+        onContentSizeChange={(_, h) => setContentH(h)}
+      >
+        {children}
+      </ScrollView>
+    </View>
+  );
+}
+
 /* ───────────────────────── Một phiên luyện (dùng chung cho từ vựng + trắc nghiệm) ───────────────────────── */
 // Hết lượt mà còn câu sai thì làm lại các câu sai tới khi đúng hết.
 // onAnswer(item, correct, round): round 0 = lượt đầu. renderPrompt(item) vẽ phần đề. renderNote(item, correct) -> chữ dưới đáp án.
-function PracticeRunner({ items, title, renderPrompt, renderNote, onAnswer, onExit, colors, accent, btnBg, btnFg, doneActions, autoNextOnRight, letters = true, doneNote }) {
+function PracticeRunner({ items, title, renderPrompt, renderNote, onAnswer, onExit, colors, accent, btnBg, btnFg, doneActions, autoNextOnRight, letters = true, doneNote, revealOnWrong = true, onComplete, fixed }) {
   const [queue, setQueue] = useState(items);
   const [idx, setIdx] = useState(0);
   const [picked, setPicked] = useState(null);
@@ -323,9 +355,11 @@ function PracticeRunner({ items, title, renderPrompt, renderNote, onAnswer, onEx
     pickedRef.current = null;
     setPicked(null);
     if (idx + 1 < queue.length) setIdx(idx + 1);
-    else setPhase(wrongs.current.length ? "retry" : "done");
+    else if (wrongs.current.length) setPhase("retry");
+    else if (onComplete) return onComplete(firstRight.current, items.length); // phần tiếp theo do màn cha vẽ (flashcard tổng kết)
+    else setPhase("done");
     slideIn();
-  }, [idx, queue.length, slideIn]);
+  }, [idx, queue.length, slideIn, onComplete, items.length]);
 
   const pickedRef = useRef(null); // state chưa kịp cập nhật khi bấm rất nhanh -> chặn bằng ref
   const pick = (k) => {
@@ -388,8 +422,26 @@ function PracticeRunner({ items, title, renderPrompt, renderNote, onAnswer, onEx
   if (!item) return null;
   const answered = picked !== null;
   const correct = answered && picked === item.answer;
+  // fixed: khung cố định không cuộn, nút "Câu tiếp" giữ chỗ sẵn ở đáy để không đẩy phần tử nào xuống
+  const Root = fixed ? View : ScrollView;
+  const rootProps = fixed ? { style: styles.playFixed } : { contentContainerStyle: styles.playScroll, showsVerticalScrollIndicator: false };
+  const noteBox = answered && (
+    <View style={[styles.note, fixed && styles.noteFixed, { borderLeftColor: correct ? colors.text : PEN_RED }]}>
+      <Text style={[styles.noteTitle, { color: correct ? colors.text : PEN_RED }]}>
+        {correct
+          ? "Đúng rồi"
+          : !revealOnWrong
+            ? "Chưa đúng, từ này sẽ quay lại cuối lượt"
+            : letters
+              ? `Chưa đúng, đáp án là ${LETTERS[item.answer]}`
+              : "Chưa đúng"}
+      </Text>
+      {renderNote?.(item, correct)}
+    </View>
+  );
+  const showNext = answered && !(correct && autoNextOnRight);
   return (
-    <ScrollView contentContainerStyle={styles.playScroll} showsVerticalScrollIndicator={false}>
+    <Root {...rootProps}>
       <View style={styles.playHead}>
         <Text style={[styles.playTitle, { color: colors.textMuted }]} numberOfLines={1}>
           {round > 0 ? `Làm lại câu sai, ${idx + 1} trên ${queue.length}` : `${title}, ${idx + 1} trên ${queue.length}`}
@@ -411,12 +463,13 @@ function PracticeRunner({ items, title, renderPrompt, renderNote, onAnswer, onEx
           />
         ))}
       </View>
-      <Animated.View style={animStyle}>
-        {renderPrompt(item)}
-        <View style={styles.grid}>
+      <Animated.View style={[fixed && styles.flex, animStyle]}>
+        {renderPrompt(item, answered)}
+        <View style={[styles.grid, fixed && styles.gridFixed]}>
           {item.options.slice(0, 4).map((o, k) => {
             let state = "idle";
-            if (answered && k === item.answer) state = "right";
+            // revealOnWrong = false: chọn sai thì KHÔNG lộ đáp án đúng (từ sẽ quay lại cuối lượt để chọn lại)
+            if (answered && k === item.answer && (revealOnWrong || picked === k)) state = "right";
             else if (answered && k === picked) state = "wrong";
             return (
               <AnswerTile
@@ -430,39 +483,82 @@ function PracticeRunner({ items, title, renderPrompt, renderNote, onAnswer, onEx
                 colors={colors}
                 accent={accent}
                 letter={letters}
+                compact={fixed}
               />
             );
           })}
         </View>
-        {answered && (
-          <View style={[styles.note, { borderLeftColor: correct ? colors.text : PEN_RED }]}>
-            <Text style={[styles.noteTitle, { color: correct ? colors.text : PEN_RED }]}>
-              {correct ? "Đúng rồi" : letters ? `Chưa đúng, đáp án là ${LETTERS[item.answer]}` : "Chưa đúng"}
-            </Text>
-            {renderNote?.(item, correct)}
+        {fixed ? <FitBox>{noteBox}</FitBox> : noteBox}
+        {(fixed || showNext) && (
+          <View pointerEvents={showNext ? "auto" : "none"} style={{ opacity: showNext ? 1 : 0 }}>
+            <PrimaryBtn
+              label={idx + 1 < queue.length ? "Câu tiếp" : "Xong lượt này"}
+              color={btnBg || accent}
+              fg={btnFg}
+              onPress={next}
+              disabled={!showNext}
+              style={fixed && styles.primaryBtnFixed}
+            />
           </View>
         )}
-        {answered && !(correct && autoNextOnRight) && (
-          <PrimaryBtn label={idx + 1 < queue.length ? "Câu tiếp" : "Xong lượt này"} color={btnBg || accent} fg={btnFg} onPress={next} />
-        )}
       </Animated.View>
-    </ScrollView>
+    </Root>
   );
 }
 
-/* ───────────────────────── Thêm / sửa ngôn ngữ: 3 bước ───────────────────────── */
-const STEP_TITLES = ["Bạn muốn học tiếng gì?", "Chọn trình độ", "Mỗi ngày học bao nhiêu từ?"];
+/* ───────────────────────── Thêm / sửa ngôn ngữ: 4 bước ───────────────────────── */
+const STEP_TITLES = ["Bạn muốn học tiếng gì?", "Chọn trình độ", "Lấy từ vựng từ đâu?", "Mỗi ngày học bao nhiêu từ?"];
+const FILE_TYPES = [
+  "application/pdf",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "application/vnd.ms-excel",
+  "text/plain",
+  "text/csv",
+  "text/comma-separated-values",
+  "image/*",
+];
+const FILE_MAX = 30 * 1024 * 1024;
+const fileIcon = (name = "") =>
+  /\.pdf$/i.test(name) ? "document-text-outline" : /\.(jpe?g|png|webp|heic)$/i.test(name) ? "image-outline" : /\.(xlsx?|csv)$/i.test(name) ? "grid-outline" : "document-outline";
 
-function SetupWizard({ catalog, counts, defaultCount, taken, initial, onCancel, onSave, colors }) {
+// Thẻ chọn nguồn từ vựng (AI / file)
+const SourceCard = ({ on, icon, title, desc, onPress, colors, A, children }) => (
+  <TouchableOpacity
+    activeOpacity={0.85}
+    onPress={onPress}
+    accessibilityRole="button"
+    accessibilityState={{ selected: on }}
+    accessibilityLabel={`${title}. ${desc}`}
+    style={[styles.sourceCard, { borderColor: on ? A.vocab : colors.border, backgroundColor: on ? tint(A.vocab, 16) : colors.card }]}
+  >
+    <View style={[styles.sourceIcon, { backgroundColor: on ? A.vocabBg : tint(A.vocab, 18) }]}>
+      <Ionicons name={icon} size={22} color={on ? A.vocabFg : A.vocab} />
+    </View>
+    <View style={styles.flex}>
+      <Text style={[styles.sourceTitle, { color: colors.text }]}>{title}</Text>
+      <Text style={[styles.sourceDesc, { color: colors.textMuted }]}>{desc}</Text>
+      {children}
+    </View>
+    {on && <Ionicons name="checkmark-circle" size={22} color={A.vocab} />}
+  </TouchableOpacity>
+);
+
+function SetupWizard({ catalog, counts, defaultCount, minCount = 10, maxCount = 50, taken, initial, onCancel, onSave, colors }) {
   const A = useAccent();
   const editing = !!initial?.language;
   const firstStep = editing ? 1 : 0;
   const [step, setStep] = useState(firstStep);
   const [language, setLanguage] = useState(initial?.language || null);
   const [level, setLevel] = useState(initial?.level || null);
-  const [count, setCount] = useState(initial?.daily_count || defaultCount);
+  const [count, setCount] = useState(Math.max(minCount, initial?.daily_count || defaultCount));
+  const [countText, setCountText] = useState(String(Math.max(minCount, initial?.daily_count || defaultCount)));
+  const [source, setSource] = useState(initial?.source || "ai");
+  const [file, setFile] = useState(null); // file mới chọn: { name, mime, uri, size }
   const [saving, setSaving] = useState(false);
+  const [status, setStatus] = useState("");
   const [err, setErr] = useState("");
+  const pool = initial?.file_total || 0; // số từ đã lấy từ file trước đó
   const anim = useRef(new Animated.Value(1)).current;
   const lang = language ? catalog[language] : null;
 
@@ -472,27 +568,65 @@ function SetupWizard({ catalog, counts, defaultCount, taken, initial, onCancel, 
     setStep(s);
     Animated.timing(anim, { toValue: 1, duration: 240, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
   };
-  const save = async () => {
-    setSaving(true);
+  const setCountSafe = (n) => {
+    const v = Math.max(minCount, Math.min(maxCount, Math.round(n) || minCount));
+    setCount(v);
+    setCountText(String(v));
+  };
+  const typed = parseInt(countText, 10);
+  const countErr =
+    countText === "" || Number.isNaN(typed)
+      ? `Nhập số từ, ít nhất ${minCount}`
+      : typed < minCount
+        ? `Ít nhất ${minCount} từ mỗi ngày để giữ chuỗi`
+        : typed > maxCount
+          ? `Tối đa ${maxCount} từ mỗi ngày`
+          : "";
+
+  const pickFile = async () => {
     setErr("");
     try {
-      await onSave({ language, level, daily_count: count });
+      const res = await DocumentPicker.getDocumentAsync({ type: FILE_TYPES, copyToCacheDirectory: true, multiple: false });
+      if (res.canceled) return;
+      const a = res.assets?.[0];
+      if (!a) return;
+      if (a.size && a.size > FILE_MAX) {
+        setErr(`"${a.name}" lớn quá 30MB, bạn chia nhỏ file rồi chọn lại nhé.`);
+        return;
+      }
+      tap();
+      setSource("file");
+      setFile({ name: a.name || "tu-vung", mime: a.mimeType || "", uri: a.uri, size: a.size || 0 });
+    } catch (e) {
+      setErr(e?.message || "Không mở được file, bạn thử lại nhé.");
+    }
+  };
+
+  const save = async () => {
+    if (countErr) return;
+    Keyboard.dismiss();
+    setSaving(true);
+    setErr("");
+    setStatus("");
+    try {
+      await onSave({ language, level, daily_count: typed, source, file }, setStatus);
     } catch (e) {
       setErr(e.message);
+      setStatus("");
       setSaving(false);
     }
   };
 
   const back = step > firstStep ? () => goStep(step - 1) : onCancel;
   return (
-    <ScrollView contentContainerStyle={styles.panelScroll} showsVerticalScrollIndicator={false}>
+    <ScrollView contentContainerStyle={styles.panelScroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
       {back && <BackLink label={step > firstStep ? "Bước trước" : "Huỷ"} onPress={back} colors={colors} />}
       <View style={styles.stepBar}>
-        {[0, 1, 2].map((i) => (
+        {[0, 1, 2, 3].map((i) => (
           <View key={i} style={[styles.stepSeg, { backgroundColor: i <= step ? A.vocab : colors.border }]} />
         ))}
       </View>
-      <Text style={[styles.stepCount, { color: colors.textMuted }]}>Bước {step + 1} trên 3</Text>
+      <Text style={[styles.stepCount, { color: colors.textMuted }]}>Bước {step + 1} trên 4</Text>
       <Text style={[styles.h1, { color: colors.text }]}>
         {step === 1 && lang ? `Trình độ ${lang.name.toLowerCase()}` : STEP_TITLES[step]}
       </Text>
@@ -501,7 +635,7 @@ function SetupWizard({ catalog, counts, defaultCount, taken, initial, onCancel, 
         style={{ opacity: anim, transform: [{ translateX: anim.interpolate({ inputRange: [0, 1], outputRange: [20, 0] }) }] }}
       >
         {step === 0 && (
-          <View style={styles.list}>
+          <View style={styles.langGrid}>
             {Object.entries(catalog).map(([code, c]) => {
               const isTaken = taken.includes(code);
               const on = language === code;
@@ -518,14 +652,16 @@ function SetupWizard({ catalog, counts, defaultCount, taken, initial, onCancel, 
                   accessibilityRole="button"
                   accessibilityLabel={`${c.name}${isTaken ? ", đang học" : ""}`}
                   style={[
-                    styles.langRow,
+                    styles.langTile,
                     { borderColor: on ? A.vocab : colors.border, backgroundColor: on ? tint(A.vocab, 18) : colors.card },
                     isTaken && { opacity: 0.45 },
                   ]}
                 >
-                  <Text style={styles.flag}>{c.flag}</Text>
-                  <Text style={[styles.langName, { color: colors.text }]}>{c.name}</Text>
-                  <Text style={[styles.langNative, { color: colors.textMuted }]} numberOfLines={1}>
+                  <Text style={styles.langTileFlag}>{c.flag}</Text>
+                  <Text style={[styles.langTileName, { color: colors.text }]} numberOfLines={2}>
+                    {c.name.replace(/^Tiếng /, "")}
+                  </Text>
+                  <Text style={[styles.langTileNative, { color: colors.textMuted }]} numberOfLines={1}>
                     {isTaken ? "Đang học" : c.native}
                   </Text>
                 </TouchableOpacity>
@@ -537,7 +673,7 @@ function SetupWizard({ catalog, counts, defaultCount, taken, initial, onCancel, 
         {step === 1 && lang && (
           <>
             <Text style={[styles.body, { color: colors.textMuted }]}>
-              Theo thang {lang.scale}, từ dễ đến khó. AI sẽ ra từ đúng với trình độ bạn chọn.
+              Theo thang {lang.scale}, từ dễ đến khó. Từ vựng, ví dụ và cách nhớ sẽ theo đúng trình độ bạn chọn.
             </Text>
             <View style={styles.list}>
               {lang.levels.map((lv) => {
@@ -571,19 +707,107 @@ function SetupWizard({ catalog, counts, defaultCount, taken, initial, onCancel, 
         {step === 2 && (
           <>
             <Text style={[styles.body, { color: colors.textMuted }]}>
-              {lang?.flag} {lang?.name}, {lang?.levels.find((l) => l.key === level)?.label}.{" "}
+              Từ nào bạn trả lời đúng sẽ được lưu lại, không ra lại nữa, và 3 ngày sau quay lại để ôn.
+            </Text>
+            <View style={styles.list}>
+              <SourceCard
+                on={source === "ai"}
+                icon="sparkles-outline"
+                title="AI tạo từ"
+                desc="Mỗi ngày AI chọn từ mới đúng trình độ, không trùng từ đã học."
+                onPress={() => {
+                  tap();
+                  setSource("ai");
+                  goStep(3);
+                }}
+                colors={colors}
+                A={A}
+              />
+              <SourceCard
+                on={source === "file"}
+                icon="document-attach-outline"
+                title="Từ file của bạn"
+                desc="Tải PDF, Word, Excel, ảnh chụp hoặc file chữ, tối đa 30MB. AI đọc và lấy từ vựng ra, mỗi ngày học dần."
+                onPress={() => (file || pool ? (tap(), setSource("file")) : pickFile())}
+                colors={colors}
+                A={A}
+              >
+                {source === "file" && (file || pool > 0) && (
+                  <View style={[styles.fileChip, { borderColor: colors.border }]}>
+                    <Ionicons name={file ? fileIcon(file.name) : "albums-outline"} size={16} color={A.vocab} />
+                    <Text style={[styles.fileChipText, { color: colors.text }]} numberOfLines={1}>
+                      {file ? file.name : `Đã có ${pool} từ, còn ${initial?.file_left || 0} từ chưa học`}
+                    </Text>
+                    <TouchableOpacity onPress={pickFile} hitSlop={8} accessibilityRole="button" accessibilityLabel={file ? "Đổi file" : "Thêm file"}>
+                      <Text style={[styles.fileChipAct, { color: A.vocab }]}>{file ? "Đổi" : "Thêm file"}</Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+              </SourceCard>
+            </View>
+            {!!err && <Text style={[styles.err, { color: PEN_RED }]}>{err}</Text>}
+            {source === "file" && (file || pool > 0) && (
+              <PrimaryBtn label="Tiếp" icon="arrow-forward" color={A.vocabBg} fg={A.vocabFg} onPress={() => goStep(3)} />
+            )}
+          </>
+        )}
+
+        {step === 3 && (
+          <>
+            <Text style={[styles.body, { color: colors.textMuted }]}>
+              {lang?.flag} {lang?.name}, {lang?.levels.find((l) => l.key === level)?.label},{" "}
+              {source === "file" ? "từ file của bạn" : "AI tạo từ"}.{" "}
               {editing ? "Bộ từ hôm nay giữ nguyên, thay đổi áp dụng từ ngày mai." : "Bạn có thể đổi lại bất cứ lúc nào."}
+            </Text>
+            <View style={[styles.countInputRow, { borderColor: countErr ? PEN_RED : colors.border, backgroundColor: colors.card }]}>
+              <TouchableOpacity
+                onPress={() => (tap(), setCountSafe((Number.isNaN(typed) ? count : typed) - 1))}
+                disabled={!Number.isNaN(typed) && typed <= minCount}
+                hitSlop={8}
+                style={styles.countStep}
+                accessibilityRole="button"
+                accessibilityLabel="Bớt một từ"
+              >
+                <Ionicons name="remove" size={22} color={colors.text} />
+              </TouchableOpacity>
+              <View style={styles.countInputMid}>
+                <TextInput
+                  value={countText}
+                  onChangeText={(t) => setCountText(t.replace(/[^0-9]/g, "").slice(0, 3))}
+                  onBlur={() => !countErr && setCountSafe(typed)}
+                  keyboardType="number-pad"
+                  returnKeyType="done"
+                  maxLength={3}
+                  selectTextOnFocus
+                  style={[styles.countInput, { color: colors.text }]}
+                  accessibilityLabel={`Số từ mỗi ngày, từ ${minCount} đến ${maxCount}`}
+                />
+                <Text style={[styles.countInputUnit, { color: colors.textMuted }]}>từ mỗi ngày</Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => (tap(), setCountSafe((Number.isNaN(typed) ? count : typed) + 1))}
+                disabled={!Number.isNaN(typed) && typed >= maxCount}
+                hitSlop={8}
+                style={styles.countStep}
+                accessibilityRole="button"
+                accessibilityLabel="Thêm một từ"
+              >
+                <Ionicons name="add" size={22} color={colors.text} />
+              </TouchableOpacity>
+            </View>
+            <Text style={[styles.small, { color: countErr ? PEN_RED : colors.textMuted }]}>
+              {countErr || `Ít nhất ${minCount} từ mỗi ngày để giữ chuỗi, tối đa ${maxCount}.`}
             </Text>
             <View style={styles.countRow}>
               {counts.map((n) => {
-                const on = count === n;
+                const on = typed === n;
                 return (
                   <TouchableOpacity
                     key={n}
                     activeOpacity={0.8}
                     onPress={() => {
                       tap();
-                      setCount(n);
+                      setCountSafe(n);
                     }}
                     accessibilityRole="button"
                     accessibilityState={{ selected: on }}
@@ -596,18 +820,21 @@ function SetupWizard({ catalog, counts, defaultCount, taken, initial, onCancel, 
                 );
               })}
             </View>
-            {count === defaultCount && (
-              <Text style={[styles.small, { color: colors.textMuted }]}>{defaultCount} từ là mức mặc định, vừa sức mỗi ngày.</Text>
-            )}
             {!!err && <Text style={[styles.err, { color: PEN_RED }]}>{err}</Text>}
             <PrimaryBtn
               label={editing ? "Lưu thay đổi" : "Lưu và bắt đầu"}
               icon="checkmark"
               color={A.vocabBg} fg={A.vocabFg}
-              disabled={!language || !level}
+              disabled={!language || !level || !!countErr || (source === "file" && !file && !pool)}
               loading={saving}
               onPress={save}
             />
+            {!!status && (
+              <View style={styles.statusRow}>
+                <ActivityIndicator size="small" color={A.vocab} />
+                <Text style={[styles.small, styles.flex, { color: colors.textMuted }]}>{status}</Text>
+              </View>
+            )}
           </>
         )}
       </Animated.View>
@@ -615,16 +842,192 @@ function SetupWizard({ catalog, counts, defaultCount, taken, initial, onCancel, 
   );
 }
 
+/* ───────────────────────── Flashcard tổng kết: phải lật hết mới tính xong bộ từ hôm nay ───────────────────────── */
+const HAN_LANGS = { zh: 1, ja: 1, ko: 1 };
+const originLabel = (lang) => (HAN_LANGS[lang] ? "Hán tự" : "Gốc từ");
+// Hán tự dạng "Không - Cảng": bộ cũ lưu "Tuy Nhiên" thì tách từng âm, viết hoa, nối " - "
+const fmtOrigin = (lang, s) => {
+  const t = String(s || "").trim();
+  if (!t || !HAN_LANGS[lang] || /[-+(]/.test(t)) return t;
+  return t
+    .split(/\s+/)
+    .map((p) => p.charAt(0).toUpperCase() + p.slice(1))
+    .join(" - ");
+};
+
+// Một dòng "nhãn: nội dung" trong phần giải thích / mặt sau thẻ
+const InfoRow = ({ label, children, color, labelColor, big }) => (
+  <View style={styles.infoRow}>
+    <Text style={[styles.infoLabel, { color: labelColor }]}>{label}</Text>
+    <Text style={[styles.infoValue, big && styles.infoValueBig, { color }]}>{children}</Text>
+  </View>
+);
+
+function FlashcardReview({ words, lang, colors, onFinish, reduceMotion }) {
+  const A = useAccent();
+  const [idx, setIdx] = useState(0);
+  const [flipped, setFlipped] = useState(() => new Set());
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const turn = useRef(new Animated.Value(0)).current; // 0 = mặt trước, 1 = mặt sau
+  const slide = useRef(new Animated.Value(1)).current;
+  const w = words[idx];
+  const seen = flipped.has(idx);
+  const allSeen = flipped.size >= words.length;
+  const [showBack, setShowBack] = useState(false);
+
+  const animTo = (v) =>
+    reduceMotion
+      ? turn.setValue(v)
+      : Animated.spring(turn, { toValue: v, friction: 8, tension: 70, useNativeDriver: true }).start();
+
+  const flip = () => {
+    tap();
+    const to = showBack ? 0 : 1;
+    setShowBack(!showBack);
+    animTo(to);
+    if (!seen) setFlipped((s) => new Set(s).add(idx));
+  };
+  const go = (n) => {
+    tap();
+    setShowBack(false);
+    turn.setValue(0);
+    setIdx(n);
+    if (!reduceMotion) {
+      slide.setValue(0);
+      Animated.timing(slide, { toValue: 1, duration: 240, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+    }
+  };
+  const finish = async () => {
+    setBusy(true);
+    setErr("");
+    try {
+      await onFinish();
+    } catch (e) {
+      setErr(e.message);
+      setBusy(false);
+    }
+  };
+
+  const frontStyle = {
+    transform: [{ perspective: 1000 }, { rotateY: turn.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "180deg"] }) }],
+  };
+  const backStyle = {
+    transform: [{ perspective: 1000 }, { rotateY: turn.interpolate({ inputRange: [0, 1], outputRange: ["180deg", "360deg"] }) }],
+  };
+  const last = idx + 1 >= words.length;
+
+  return (
+    <View style={styles.cardsWrap}>
+      <View style={styles.playHead}>
+        <Text style={[styles.playTitle, { color: colors.textMuted }]} numberOfLines={1}>
+          Lật hết thẻ để xong hôm nay, đã lật {flipped.size} trên {words.length}
+        </Text>
+      </View>
+      <View style={styles.progressRow}>
+        {words.map((_, i) => (
+          <View
+            key={i}
+            style={[styles.progressSeg, { backgroundColor: flipped.has(i) ? A.vocabBg : i === idx ? A.rule : colors.border }]}
+          />
+        ))}
+      </View>
+
+      <Animated.View
+        style={[
+          styles.flex,
+          { opacity: slide, transform: [{ translateX: slide.interpolate({ inputRange: [0, 1], outputRange: [28, 0] }) }] },
+        ]}
+      >
+        <Pressable
+          onPress={flip}
+          style={styles.flex}
+          accessibilityRole="button"
+          accessibilityLabel={showBack ? `Mặt sau: ${w.word}, ${w.meaning}. Chạm để lật lại` : `${w.word}. Chạm để lật thẻ`}
+        >
+          <Animated.View pointerEvents="none" style={[styles.cardFace, frontStyle]}>
+            <Paper ring fill style={styles.flex}>
+              <View style={styles.cardFront}>
+                <Text style={styles.cardWord} adjustsFontSizeToFit numberOfLines={2}>
+                  {w.word}
+                </Text>
+                <View style={styles.cardHint}>
+                  <Ionicons name="sync-outline" size={15} color={PAPER_MUTED} />
+                  <Text style={styles.cardHintText}>Chạm để lật</Text>
+                </View>
+              </View>
+            </Paper>
+          </Animated.View>
+          <Animated.View pointerEvents="none" style={[styles.cardFace, backStyle]}>
+            <Paper ring fill style={styles.flex}>
+              <View style={styles.cardBack}>
+                <Text style={styles.cardBackWord}>{w.word}</Text>
+                {!!w.phonetic && <Text style={styles.phonetic}>{w.phonetic}</Text>}
+                <View style={styles.cardInfo}>
+                  {!!w.origin && (
+                    <InfoRow label={originLabel(lang)} color={PAPER_INK} labelColor={PAPER_MUTED}>
+                      {fmtOrigin(lang, w.origin)}
+                    </InfoRow>
+                  )}
+                  <InfoRow label="Dịch" color={A.vocabPaper} labelColor={PAPER_MUTED} big>
+                    {w.meaning}
+                  </InfoRow>
+                </View>
+                {!!w.example && (
+                  <View style={[styles.cardExample, { borderTopColor: A.rule }]}>
+                    <Text style={styles.cardExampleText}>{w.example}</Text>
+                    {!!w.example_vi && <Text style={styles.cardExampleVi}>{w.example_vi}</Text>}
+                  </View>
+                )}
+              </View>
+            </Paper>
+          </Animated.View>
+        </Pressable>
+      </Animated.View>
+
+      {!!err && <Text style={[styles.err, { color: PEN_RED }]}>{err}</Text>}
+      <View style={styles.cardNav}>
+        <TouchableOpacity
+          disabled={idx === 0}
+          onPress={() => go(idx - 1)}
+          accessibilityRole="button"
+          accessibilityLabel="Thẻ trước"
+          style={[styles.cardPrev, { borderColor: colors.border, opacity: idx === 0 ? 0.35 : 1 }]}
+        >
+          <Ionicons name="arrow-back" size={20} color={colors.text} />
+        </TouchableOpacity>
+        {last && allSeen ? (
+          <PrimaryBtn label="Hoàn thành hôm nay" icon="checkmark" color={A.vocabBg} fg={A.vocabFg} loading={busy} onPress={finish} style={styles.cardNext} />
+        ) : (
+          <PrimaryBtn
+            label={seen ? "Thẻ tiếp" : "Lật thẻ để đi tiếp"}
+            color={A.vocabBg}
+            fg={A.vocabFg}
+            disabled={!seen || last}
+            onPress={() => go(idx + 1)}
+            style={styles.cardNext}
+          />
+        )}
+      </View>
+    </View>
+  );
+}
+
 /* ───────────────────────── Một ngôn ngữ đang học: thẻ to, chạm cả thẻ để học bộ từ hôm nay ───────────────────────── */
 // Tiến độ hôm nay = một vệt bút dạ quang kéo dọc dòng kẻ. Học xong thì một con dấu mực đỏ "đóng" xuống góc thẻ.
 // celebrate: vừa học xong trong phiên trước -> thẻ mới vẽ lại vẫn cho dấu "đóng" xuống một lần.
+// "HSK 3" đã có tên thang -> không ghép thêm "HSK"; "B1" -> "CEFR B1"
+const levelText = (cat, key) => {
+  const label = cat.levels.find((l) => l.key === key)?.label || key;
+  return label.toUpperCase().startsWith(cat.scale.toUpperCase()) ? label : `${cat.scale} ${label}`;
+};
 const LanguageDeck = memo(function LanguageDeck({ item, cat, onLearn, onReview, onMenu, colors, reduceMotion, celebrate }) {
   const A = useAccent();
-  const lv = cat.levels.find((l) => l.key === item.level);
   const today = item.today || { ready: false, total: item.daily_count, done: 0, finished: false };
   const total = today.total || item.daily_count;
   const ratio = total ? Math.min(1, today.done / total) : 0;
   const fill = useRef(new Animated.Value(0)).current;
+  const shine = useRef(new Animated.Value(0)).current; // vệt sáng chạy dọc phần đã học
   const stamp = useRef(new Animated.Value(today.finished && !celebrate ? 1 : 0)).current;
   const press = useRef(new Animated.Value(1)).current;
   const [trackW, setTrackW] = useState(0);
@@ -634,6 +1037,22 @@ const LanguageDeck = memo(function LanguageDeck({ item, cat, onLearn, onReview, 
     if (reduceMotion) fill.setValue(ratio);
     else Animated.timing(fill, { toValue: ratio, duration: 650, easing: Easing.out(Easing.cubic), useNativeDriver: false }).start();
   }, [ratio, fill, reduceMotion]);
+  // vệt sáng lướt qua phần đã tô (chỉ khi đang học dở, tắt khi giảm chuyển động)
+  const shining = !reduceMotion && ratio > 0 && !today.finished;
+  useEffect(() => {
+    if (!shining) return;
+    shine.setValue(0);
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.delay(700),
+        Animated.timing(shine, { toValue: 1, duration: 1300, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
+        Animated.timing(shine, { toValue: 0, duration: 0, useNativeDriver: true }),
+        Animated.delay(1400),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [shining, shine]);
   useEffect(() => {
     // dấu chỉ "đóng" lúc vừa xong (từ chưa xong -> xong); mở sổ khi đã xong từ trước thì dấu nằm sẵn
     if (today.finished && !wasFinished.current) {
@@ -648,67 +1067,91 @@ const LanguageDeck = memo(function LanguageDeck({ item, cat, onLearn, onReview, 
   const sink = (v) => !reduceMotion && Animated.spring(press, { toValue: v, friction: 7, tension: 220, useNativeDriver: true }).start();
   const left = total - today.done;
   const status = today.finished
-    ? `Đã học xong ${total} từ hôm nay`
-    : !today.ready
-      ? `${total} từ mới hôm nay`
+    ? `Xong, đã thuộc ${item.learned} từ`
+    : today.answered
+      ? "Lật thẻ tổng kết để xong"
       : today.done
-        ? `Còn ${left} từ, học tiếp nhé`
-        : `${total} từ mới đang chờ bạn`;
+        ? `Còn ${left} từ`
+        : "Từ mới hôm nay";
 
   return (
-    <Animated.View style={{ transform: [{ scale: press }] }}>
+    <Animated.View style={[styles.flex, { transform: [{ scale: press }] }]}>
       <Pressable
+        style={styles.flex}
         onPress={onLearn}
         onPressIn={() => sink(0.98)}
         onPressOut={() => sink(1)}
         accessibilityRole="button"
         accessibilityLabel={`${cat.name}. ${status}. Chạm để ${today.finished ? "ôn lại bộ hôm nay" : "học"}`}
       >
-        <Paper ring holeColor={colors.card} style={styles.deck}>
+        <Paper ring fill style={styles.deck}>
           <View style={styles.deckBody}>
             <View style={styles.deckTop}>
               <Text style={styles.deckFlag}>{cat.flag}</Text>
+              <View style={styles.flex}>
+                <Text style={styles.deckName} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
+                  {cat.name}
+                </Text>
+                <View style={styles.deckSub}>
+                  <Text style={styles.deckNative} numberOfLines={1}>
+                    {cat.native}
+                  </Text>
+                  <Text style={[styles.levelChip, { borderColor: A.rule }]}>{levelText(cat, item.level)}</Text>
+                </View>
+                {item.source === "file" && (
+                  <Text style={styles.deckSource} numberOfLines={1}>
+                    {item.file_left > 0 ? `Từ file, còn ${item.file_left} từ chưa học` : "File đã học hết, AI ra từ bù"}
+                  </Text>
+                )}
+              </View>
               <TouchableOpacity onPress={onMenu} hitSlop={12} accessibilityRole="button" accessibilityLabel={`Tuỳ chỉnh ${cat.name}`}>
-                <Ionicons name="ellipsis-horizontal" size={22} color={PAPER_MUTED} />
+                <Ionicons name="ellipsis-horizontal" size={20} color={PAPER_MUTED} />
               </TouchableOpacity>
             </View>
-            <Text style={styles.deckName} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
-              {cat.name}
-            </Text>
-            <Text style={styles.deckNative}>{cat.native}</Text>
-            <Text style={styles.deckLine}>
-              {cat.scale} {lv?.label || item.level}, {item.daily_count} từ mỗi ngày, đã thuộc {item.learned} từ
+
+            <Text style={styles.deckBig}>
+              <Text style={[styles.deckBigNum, { color: today.finished ? PAPER_INK : A.vocabPaper }]}>{today.done}</Text>
+              <Text style={styles.deckBigOf}> / {total} từ hôm nay</Text>
             </Text>
 
-            <View style={styles.deckTrack} onLayout={(e) => setTrackW(e.nativeEvent.layout.width)}>
-              <Animated.View
-                style={[
-                  styles.deckInk,
-                  { width: fill.interpolate({ inputRange: [0, 1], outputRange: [0, trackW] }) },
-                ]}
-              />
-            </View>
-            <View style={styles.deckFoot}>
-              <Text style={styles.deckCount}>
-                <Text style={styles.deckCountNum}>{today.done}</Text>/{total}
-              </Text>
-              <Text style={styles.deckStatus} numberOfLines={2}>
-                {status}
-              </Text>
-              {item.due > 0 && (
-                <TouchableOpacity
-                  onPress={onReview}
-                  hitSlop={8}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Ôn ${Math.min(10, item.due)} từ đến hạn`}
-                  style={styles.reviewChip}
+            <View>
+              <View style={[styles.deckTrack, { backgroundColor: A.rule }]} onLayout={(e) => setTrackW(e.nativeEvent.layout.width)}>
+                <Animated.View
+                  style={[
+                    styles.deckInk,
+                    { backgroundColor: A.vocabBg, width: fill.interpolate({ inputRange: [0, 1], outputRange: [0, trackW] }) },
+                  ]}
                 >
-                  <Ionicons name="refresh" size={13} color={PEN_RED} />
-                  <Text style={styles.reviewChipText}>Ôn {Math.min(10, item.due)}</Text>
-                </TouchableOpacity>
-              )}
-              <View style={[styles.deckGo, { backgroundColor: today.finished ? RULE : A.vocabBg }]}>
-                <Ionicons name={today.finished ? "repeat" : "arrow-forward"} size={18} color={today.finished ? PAPER_INK : A.vocabFg} />
+                  {shining && (
+                    <Animated.View
+                      pointerEvents="none"
+                      style={[
+                        styles.deckShine,
+                        { transform: [{ translateX: shine.interpolate({ inputRange: [0, 1], outputRange: [-60, trackW] }) }, { skewX: "-20deg" }] },
+                      ]}
+                    />
+                  )}
+                </Animated.View>
+              </View>
+              <View style={styles.deckFoot}>
+                <Text style={styles.deckStatus} numberOfLines={1}>
+                  {status}
+                </Text>
+                {item.due > 0 && (
+                  <TouchableOpacity
+                    onPress={onReview}
+                    hitSlop={8}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Ôn ${Math.min(10, item.due)} từ đến hạn`}
+                    style={styles.reviewChip}
+                  >
+                    <Ionicons name="refresh" size={14} color={PEN_RED} />
+                    <Text style={styles.reviewChipText}>Ôn {Math.min(10, item.due)}</Text>
+                  </TouchableOpacity>
+                )}
+                <View style={[styles.deckGo, { backgroundColor: today.finished ? A.rule : A.vocabBg }]}>
+                  <Ionicons name={today.finished ? "repeat" : "arrow-forward"} size={20} color={today.finished ? PAPER_INK : A.vocabFg} />
+                </View>
               </View>
             </View>
           </View>
@@ -821,9 +1264,10 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey }) {
     setErr("");
     setAllDone(false);
     setCelebrate(null);
+    setScore(null);
     setView("fetching");
     try {
-      let words, day;
+      let words, day, all;
       if (kind === "review") {
         const d = await api(`/api/study/vocab/review?language=${encodeURIComponent(lang.language)}`);
         words = d.words || [];
@@ -832,12 +1276,20 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey }) {
         const d = await takeToday(lang.language);
         day = d.day;
         patchToday(lang.language, { ready: true, total: d.total, done: d.done, finished: d.finished });
+        patchToday(lang.language, { answered: d.answered });
+        if (!d.words?.length) throw new Error("AI chưa chuẩn bị được bộ từ hôm nay, thử lại sau ít phút.");
+        all = d.words.map(fixAnswer);
+        if (d.answered && !d.finished) {
+          // đã trả lời đúng hết nhưng chưa lật thẻ tổng kết -> vào thẳng flashcard
+          setSession({ kind, lang, day, words: all, all, key: Date.now() });
+          setView("cards");
+          return;
+        }
         // chưa xong: chỉ học các từ còn lại; xong rồi: ôn lại cả bộ hôm nay
         words = d.finished ? d.words : d.words.filter((w) => !w.done);
-        if (!words.length) throw new Error("AI chưa chuẩn bị được bộ từ hôm nay, thử lại sau ít phút.");
       }
       setPeek(null);
-      setSession({ kind, lang, day, words: words.map(fixAnswer), key: Date.now() });
+      setSession({ kind, lang, day, words: words.map(fixAnswer), all, key: Date.now() });
       setView("play");
     } catch (e) {
       setErr(e.message);
@@ -856,11 +1308,7 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey }) {
           method: "POST",
           body: JSON.stringify({ language: session.lang.language, day: session.day, word: w.word, correct: true }),
         })
-          .then((r) => {
-            patchToday(session.lang.language, { done: r.done, total: r.total, finished: r.finished });
-            if (r.finished) setCelebrate(session.lang.language);
-            if (r.all_finished && r.finished) setAllDone(true);
-          })
+          .then((r) => patchToday(session.lang.language, { done: r.done, total: r.total, answered: r.answered }))
           .catch(() => {});
       } else if (round === 0) {
         api("/api/study/vocab/review/result", { method: "POST", body: JSON.stringify({ id: w.id, correct }) }).catch(() => {});
@@ -874,9 +1322,35 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey }) {
     setView("home");
   };
 
-  const saveLanguage = async ({ language, level, daily_count }) => {
+  const [score, setScore] = useState(null); // { right, total } số đúng ngay lần đầu của phiên vừa học
+  const onPlayComplete = useCallback((right, total) => {
+    setScore({ right, total });
+    setView("cards");
+  }, []);
+  const completeToday = async () => {
+    const r = await api("/api/study/vocab/today/complete", {
+      method: "POST",
+      body: JSON.stringify({ language: session.lang.language, day: session.day }),
+    });
+    const wasFinished = data?.languages?.find((l) => l.language === session.lang.language)?.today?.finished;
+    patchToday(session.lang.language, { finished: true, answered: true });
+    if (!wasFinished) setCelebrate(session.lang.language);
+    setAllDone(!!r.all_finished && !wasFinished);
+    setView("summary");
+  };
+
+  const saveLanguage = async ({ language, level, daily_count, source, file }, setStatus) => {
     const isNew = !setup?.initial;
-    await api(`/api/study/languages/${language}`, { method: "PUT", body: JSON.stringify({ level, daily_count }) });
+    await api(`/api/study/languages/${language}`, { method: "PUT", body: JSON.stringify({ level, daily_count, source }) });
+    if (file) {
+      setStatus?.("AI đang đọc file và lấy từ vựng, có thể mất khoảng một phút…");
+      const data = await new ExpoFile(file.uri).base64();
+      const r = await api(`/api/study/languages/${language}/file`, {
+        method: "POST",
+        body: JSON.stringify({ name: file.name, mime: file.mime, data }),
+      });
+      setStatus?.(`Đã lấy ${r.added} từ mới từ file, đang chuẩn bị bộ từ…`);
+    }
     dropPrefetch(language);
     const d = await load(true);
     setSetup(null);
@@ -889,7 +1363,7 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey }) {
     const c = data.catalog[item.language];
     Alert.alert(c.name, undefined, [
       {
-        text: "Đổi trình độ hoặc số từ",
+        text: "Đổi trình độ, nguồn từ hoặc số từ",
         onPress: () => {
           setSetup({ initial: item });
           setView("setup");
@@ -952,6 +1426,8 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey }) {
         catalog={data.catalog}
         counts={data.counts}
         defaultCount={data.default_count}
+        minCount={data.min_count || 10}
+        maxCount={data.max_count || 50}
         taken={data.languages.map((l) => l.language).filter((c) => c !== setup?.initial?.language)}
         initial={setup?.initial}
         colors={colors}
@@ -967,6 +1443,48 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey }) {
       />
     );
   }
+  if (view === "cards" && session) {
+    return (
+      <FlashcardReview
+        key={session.key}
+        words={session.all || session.words}
+        lang={session.lang.language}
+        colors={colors}
+        reduceMotion={reduceMotion}
+        onFinish={completeToday}
+      />
+    );
+  }
+  if (view === "summary" && session) {
+    const ratio = score?.total ? score.right / score.total : 1;
+    return (
+      <View style={styles.center}>
+        {score ? (
+          <>
+            <Text style={[styles.scoreBig, { color: A.vocab }]}>
+              {score.right}
+              <Text style={[styles.scoreOf, { color: colors.textMuted }]}>/{score.total}</Text>
+            </Text>
+            <Text style={[styles.h2, { color: colors.text, textAlign: "center" }]}>
+              {ratio >= 0.8 ? "Thuộc bài rồi đấy!" : ratio >= 0.5 ? "Ổn rồi, giữ nhịp này nhé" : "Lần sau sẽ tốt hơn"}
+            </Text>
+            <Text style={[styles.body, { color: colors.textMuted, textAlign: "center" }]}>Số câu đúng ngay lần đầu</Text>
+          </>
+        ) : (
+          <Text style={[styles.h2, { color: colors.text, textAlign: "center" }]}>Đã lật hết thẻ hôm nay</Text>
+        )}
+        {allDone && (
+          <View style={[styles.streakNote, { backgroundColor: tint(A.vocabBg, 0x26) }]}>
+            <Ionicons name="flame" size={18} color={PEN_RED} />
+            <Text style={[styles.streakNoteText, { color: colors.text }]}>
+              Xong từ vựng hôm nay của mọi ngôn ngữ, đã tính vào chuỗi ngày.
+            </Text>
+          </View>
+        )}
+        <PrimaryBtn label="Về sổ từ" color={A.vocabBg} fg={A.vocabFg} onPress={backHome} />
+      </View>
+    );
+  }
   if (view === "play" && session) {
     const cat = data.catalog[session.lang.language];
     return (
@@ -979,16 +1497,17 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey }) {
         btnBg={A.vocabBg}
         btnFg={A.vocabFg}
         letters={false}
+        fixed
         onAnswer={onAnswer}
         onExit={backHome}
-        renderPrompt={(w) => (
-          <Paper ring holeColor={colors.card} style={styles.flashcard}>
-            <View style={styles.flashBody}>
-              <Text style={styles.headword} adjustsFontSizeToFit numberOfLines={2}>
+        renderPrompt={(w, answered) => (
+          <Paper ring style={styles.flashcard}>
+            <View style={[styles.flashBody, answered && styles.flashBodyDone]}>
+              <Text style={[styles.headword, answered && styles.headwordDone]} adjustsFontSizeToFit numberOfLines={answered ? 1 : 2}>
                 {w.word}
               </Text>
               {!!w.phonetic && peek === w.word && <Text style={styles.phonetic}>{w.phonetic}</Text>}
-              <Text style={styles.ask}>Nghĩa của từ này là gì?</Text>
+              {!answered && <Text style={styles.ask}>Nghĩa của từ này là gì?</Text>}
             </View>
             {!!w.phonetic && (
               <TouchableOpacity
@@ -999,6 +1518,7 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey }) {
                 hitSlop={8}
                 style={[
                   styles.phoneticToggle,
+                  { backgroundColor: A.paper, borderColor: A.rule },
                   peek === w.word && { borderColor: tint(A.vocabPaper, 70), backgroundColor: tint(A.vocabPaper, 14) },
                 ]}
                 accessibilityRole="switch"
@@ -1015,20 +1535,65 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey }) {
             )}
           </Paper>
         )}
-        renderNote={(w) => (
-          <>
-            <Text style={[styles.noteText, { color: colors.text }]}>
-              <Text style={{ fontFamily: SERIF, fontWeight: "700" }}>{w.word}</Text> nghĩa là {w.meaning}
-            </Text>
-            {!!w.note && <Text style={[styles.noteText, { color: colors.textMuted }]}>{w.note}</Text>}
-            {!!w.example && (
-              <View style={[styles.example, { borderColor: colors.border }]}>
-                <Text style={[styles.exampleText, { color: colors.text }]}>{w.example}</Text>
-                {!!w.example_vi && <Text style={[styles.exampleVi, { color: colors.textMuted }]}>{w.example_vi}</Text>}
-              </View>
-            )}
-          </>
-        )}
+        revealOnWrong={session.kind !== "learn"}
+        onComplete={session.kind === "learn" ? onPlayComplete : undefined}
+        renderNote={(w, correct) =>
+          correct ? (
+            // Đúng: Hán Việt / gốc từ -> Dịch -> ví dụ kèm tiếng Việt
+            <>
+              {!!w.origin && (
+                <InfoRow label={originLabel(session.lang.language)} color={colors.text} labelColor={colors.textMuted}>
+                  {fmtOrigin(session.lang.language, w.origin)}
+                </InfoRow>
+              )}
+              <InfoRow label="Dịch" color={colors.text} labelColor={colors.textMuted} big>
+                {w.meaning}
+              </InfoRow>
+              {!!w.example && (
+                <View style={[styles.example, { borderColor: colors.border }]}>
+                  <Text style={[styles.exampleText, { color: colors.text }]}>{w.example}</Text>
+                  {!!w.example_vi && <Text style={[styles.exampleVi, { color: colors.textMuted }]}>{w.example_vi}</Text>}
+                </View>
+              )}
+            </>
+          ) : session.kind === "learn" ? (
+            // Sai: không lộ nghĩa (sẽ chọn lại cuối lượt), chỉ đưa thông tin giúp nhớ
+            <>
+              {!!w.phonetic && (
+                <InfoRow label="Phiên âm" color={colors.text} labelColor={colors.textMuted}>
+                  {w.phonetic}
+                </InfoRow>
+              )}
+              {!!w.origin && (
+                <InfoRow label={originLabel(session.lang.language)} color={A.vocabPaper} labelColor={colors.textMuted} big>
+                  {fmtOrigin(session.lang.language, w.origin)}
+                </InfoRow>
+              )}
+              {!!w.memo && (
+                <InfoRow label="Cách nhớ" color={colors.text} labelColor={colors.textMuted}>
+                  {w.memo}
+                </InfoRow>
+              )}
+            </>
+          ) : (
+            // Ôn tập: sai thì hiện luôn nghĩa để nhớ lại
+            <>
+              {!!w.origin && (
+                <InfoRow label={originLabel(session.lang.language)} color={colors.text} labelColor={colors.textMuted}>
+                  {fmtOrigin(session.lang.language, w.origin)}
+                </InfoRow>
+              )}
+              <InfoRow label="Dịch" color={colors.text} labelColor={colors.textMuted} big>
+                {w.meaning}
+              </InfoRow>
+              {!!w.memo && (
+                <InfoRow label="Cách nhớ" color={colors.text} labelColor={colors.textMuted}>
+                  {w.memo}
+                </InfoRow>
+              )}
+            </>
+          )
+        }
         doneNote={
           allDone ? (
             <View style={[styles.streakNote, { backgroundColor: tint(HILITE, 0x55) }]}>
@@ -1046,15 +1611,17 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey }) {
   // home
   const langs = data?.languages || [];
   const finished = langs.filter((l) => l.today?.finished).length;
+  // màn sổ từ cố định, không cuộn: tối đa 2 thẻ gọn + ô thêm ngôn ngữ vừa một khung
   return (
-    <ScrollView contentContainerStyle={styles.panelScroll} showsVerticalScrollIndicator={false}>
+    <View style={styles.homeFixed}>
       <Text style={[styles.h1, { color: colors.text }]}>Sổ từ của bạn</Text>
-      <Text style={[styles.body, { color: colors.textMuted }]}>
+      <Text style={[styles.body, { color: colors.textMuted }]} numberOfLines={2}>
         {langs.length && finished === langs.length
           ? "Hôm nay xong hết rồi. Bộ từ mới có lúc 0 giờ."
-          : "Mỗi ngày có sẵn bộ từ mới từ 0 giờ. Học xong mọi ngôn ngữ thì chuỗi ngày mới được tính."}
+          : "Học xong mọi ngôn ngữ hôm nay để giữ chuỗi."}
       </Text>
       {!!err && <Text style={[styles.err, { color: PEN_RED }]}>{err}</Text>}
+      <View style={styles.deckStack}>
       {langs.map((l) => (
         <LanguageDeck
           key={l.language}
@@ -1084,7 +1651,8 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey }) {
           <Text style={[styles.addText, { color: colors.text }]}>{langs.length ? "Thêm ngôn ngữ thứ hai" : "Thêm ngôn ngữ"}</Text>
         </TouchableOpacity>
       )}
-    </ScrollView>
+      </View>
+    </View>
   );
 }
 
@@ -1280,7 +1848,22 @@ const ModeButton = memo(function ModeButton({ k, morph, pulse, onPress, selected
 /* ───────────────────────── TAB ───────────────────────── */
 const StudyTab = memo(function StudyTab({ token, apiBase, authFetch, active = true, bottomPad = 110 }) {
   const { colors, accentKey, isDark } = useTheme();
-  const accents = useMemo(() => studyAccents(accentKey, isDark, colors.primary), [accentKey, isDark, colors.primary]);
+  // Nền khung lấy từ bảng màu của chính theme (không tự pha từ màu chính -> lệch tông):
+  //   sáng: card trắng pha 45% màu "pale" pastel của theme; tối: đúng màu card của theme (như thanh dock, các thẻ khác).
+  // Giấy thẻ ngả theo màu NÚT của chế độ đang mở (Từ vựng / Trắc nghiệm, mỗi nút một màu, đổi theo theme):
+  //   sáng pha 9% màu nút vào giấy trắng; tối pha 14% rồi dịu bớt về màu card cho đỡ chói. Dòng kẻ / rãnh tiến độ cùng tông.
+  const accents = useMemo(() => {
+    const base = studyAccents(accentKey, isDark, colors.primary);
+    const paperOf = (btn) => {
+      const paper = isDark ? mix(mix(PAPER, btn, 0.14), colors.card, 0.12) : mix(PAPER, btn, 0.09);
+      return { paper, rule: mix(paper, btn, isDark ? 0.2 : 0.16) };
+    };
+    const common = {
+      ...base,
+      frame: isDark ? colors.card : mix(colors.card, colors.primaryPale || colors.primary, colors.primaryPale ? 0.45 : 0.15),
+    };
+    return { vocab: { ...common, ...paperOf(base.vocabBg) }, quiz: { ...common, ...paperOf(base.quizBg) } };
+  }, [accentKey, isDark, colors.primary, colors.primaryPale, colors.card]);
   const api = useApi(token, apiBase, authFetch);
   const reduceMotion = useReduceMotion();
   const [size, setSize] = useState({ w: 0, h: 0 });
@@ -1420,6 +2003,8 @@ const StudyTab = memo(function StudyTab({ token, apiBase, authFetch, active = tr
       ? "Bạn chưa thêm ngôn ngữ nào. Chạm Học từ vựng để chọn."
       : wordsLeft > 0
         ? `Hôm nay còn ${wordsLeft} từ mới chờ bạn${dueTotal > 0 ? `, ${dueTotal} từ đến hạn ôn` : ""}.`
+        : langs.some((l) => !l.today?.finished)
+          ? "Còn bước lật thẻ tổng kết để xong từ vựng hôm nay."
         : dueTotal > 0
           ? `Xong từ mới hôm nay. Có ${dueTotal} từ đến hạn ôn.`
           : `Xong từ vựng hôm nay, đã thuộc ${langs.reduce((s, l) => s + (l.learned || 0), 0)} từ.`;
@@ -1431,7 +2016,7 @@ const StudyTab = memo(function StudyTab({ token, apiBase, authFetch, active = tr
   const onLanguages = useCallback((d) => setLangInfo(d), []);
 
   return (
-    <Accent.Provider value={accents}>
+    <Accent.Provider value={accents.vocab}>
     <View style={[styles.flex, { paddingBottom: bottomPad }]}>
       <View style={styles.header}>
         <Text style={[styles.headerTitle, { color: colors.text }]}>Học tập</Text>
@@ -1486,14 +2071,16 @@ const StudyTab = memo(function StudyTab({ token, apiBase, authFetch, active = tr
             {shown && (
               <Animated.View
                 pointerEvents={mode ? "auto" : "none"}
-                style={[styles.frame, { bottom: DOCK_H + 4 - DOCK_DROP, backgroundColor: colors.card, borderColor: colors.border }, frameStyle]}
+                style={[styles.frame, { bottom: DOCK_H + 4 - DOCK_DROP, backgroundColor: accents.vocab.frame, borderColor: colors.border }, frameStyle]}
               >
-                <View style={[styles.frameEdge, { backgroundColor: accents[`${shown}Bg`] }]} />
-                {shown === "vocab" ? (
-                  <VocabPanel api={api} colors={colors} onLanguages={onLanguages} initialData={langInfo} cacheKey={token} />
-                ) : (
-                  <QuizPanel api={api} colors={colors} />
-                )}
+                <View style={[styles.frameEdge, { backgroundColor: accents.vocab[`${shown}Bg`] }]} />
+                <Accent.Provider value={accents[shown] || accents.vocab}>
+                  {shown === "vocab" ? (
+                    <VocabPanel api={api} colors={colors} onLanguages={onLanguages} initialData={langInfo} cacheKey={token} />
+                  ) : (
+                    <QuizPanel api={api} colors={colors} />
+                  )}
+                </Accent.Provider>
               </Animated.View>
             )}
           </>
@@ -1508,6 +2095,20 @@ export default StudyTab;
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  sourceCard: { flexDirection: "row", alignItems: "flex-start", gap: 12, borderWidth: 1.5, borderRadius: 16, padding: 14 },
+  sourceIcon: { width: 42, height: 42, borderRadius: 12, alignItems: "center", justifyContent: "center" },
+  sourceTitle: { fontSize: 16.5, fontWeight: "800" },
+  sourceDesc: { fontSize: 13.5, lineHeight: 19, marginTop: 3 },
+  fileChip: { flexDirection: "row", alignItems: "center", gap: 8, borderWidth: 1, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8, marginTop: 10 },
+  fileChipText: { flex: 1, fontSize: 13.5, fontWeight: "600" },
+  fileChipAct: { fontSize: 13.5, fontWeight: "800" },
+  countInputRow: { flexDirection: "row", alignItems: "center", borderWidth: 1.5, borderRadius: 16, marginTop: 16, paddingHorizontal: 8, paddingVertical: 6 },
+  countStep: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+  countInputMid: { flex: 1, alignItems: "center" },
+  countInput: { fontSize: 34, fontWeight: "800", textAlign: "center", minWidth: 80, paddingVertical: 2 },
+  countInputUnit: { fontSize: 13, marginTop: -2 },
+  statusRow: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 12 },
+  deckSource: { fontSize: 12.5, color: PAPER_MUTED, marginTop: 3 },
   header: { paddingHorizontal: 20, paddingTop: 10, paddingBottom: 6 },
   headerTitle: { fontSize: 30, fontWeight: "800", letterSpacing: -0.4 },
   headerSub: { fontSize: 15, marginTop: 2 },
@@ -1602,10 +2203,11 @@ const styles = StyleSheet.create({
   stepCount: { fontSize: 13, fontWeight: "600", marginTop: 8, marginBottom: 4 },
 
   list: { marginTop: 14, gap: 8 },
-  langRow: { flexDirection: "row", alignItems: "center", borderWidth: 1, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 12 },
-  flag: { fontSize: 22, marginRight: 12 },
-  langName: { fontSize: 16, fontWeight: "700", flex: 1 },
-  langNative: { fontFamily: SERIF, fontSize: 15, maxWidth: "40%" },
+  langGrid: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", rowGap: 8, marginTop: 12 },
+  langTile: { width: "31.8%", borderWidth: 1, borderRadius: 14, paddingVertical: 10, paddingHorizontal: 6, alignItems: "center" },
+  langTileFlag: { fontSize: 26, lineHeight: 32 },
+  langTileName: { fontSize: 13.5, fontWeight: "700", textAlign: "center", marginTop: 2 },
+  langTileNative: { fontFamily: SERIF, fontSize: 12, marginTop: 1 },
   levelRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -1630,51 +2232,65 @@ const styles = StyleSheet.create({
   hole: { position: "absolute", left: 13, top: 14, width: 12, height: 12, borderRadius: 6 },
   ring: { position: "absolute", left: 14, top: -9, width: 10, height: 30, borderRadius: 5, borderWidth: 2.5, borderColor: RING },
 
-  deck: { marginTop: 18 },
-  deckBody: { paddingLeft: 50, paddingRight: 18, paddingTop: 16, paddingBottom: 16 },
-  deckTop: { flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between" },
-  deckFlag: { fontSize: 46, lineHeight: 54 },
-  deckName: { fontFamily: SERIF, fontSize: 32, fontWeight: "700", color: PAPER_INK, letterSpacing: -0.3, marginTop: 4 },
-  deckNative: { fontFamily: SERIF, fontSize: 16, color: PAPER_MUTED, marginTop: 1 },
-  deckLine: { fontSize: 13.5, lineHeight: 20, color: PAPER_INK, marginTop: 10 },
-  deckTrack: { height: 14, marginTop: 14, borderRadius: 4, backgroundColor: RULE, overflow: "hidden" },
-  deckInk: { height: "100%", backgroundColor: HILITE, borderRadius: 4, transform: [{ skewX: "-8deg" }] },
+  homeFixed: { flex: 1, padding: 20, paddingTop: 20, paddingBottom: 16 },
+  deckStack: { flex: 1, gap: 14, marginTop: 16 },
+  deck: { flex: 1 },
+  deckBody: { flex: 1, paddingLeft: 50, paddingRight: 16, paddingTop: 16, paddingBottom: 16, justifyContent: "space-between" },
+  deckTop: { flexDirection: "row", alignItems: "center", gap: 12 },
+  deckFlag: { fontSize: 44, lineHeight: 52 },
+  deckName: { fontFamily: SERIF, fontSize: 30, fontWeight: "700", color: PAPER_INK, letterSpacing: -0.3 },
+  deckNative: { fontFamily: SERIF, fontSize: 16, color: PAPER_MUTED },
+  deckSub: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 1 },
+  levelChip: {
+    fontSize: 12.5,
+    fontWeight: "700",
+    color: PAPER_MUTED,
+    borderWidth: 1,
+    borderColor: RULE,
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    overflow: "hidden",
+  },
+  deckBig: { fontFamily: SERIF, color: PAPER_MUTED },
+  deckBigNum: { fontSize: 44, fontWeight: "700", lineHeight: 50 },
+  deckBigOf: { fontSize: 17 },
+  deckTrack: { height: 16, borderRadius: 8, overflow: "hidden" },
+  deckInk: { height: "100%", borderRadius: 8, overflow: "hidden" },
+  deckShine: { position: "absolute", top: 0, bottom: 0, width: 40, backgroundColor: "rgba(255,255,255,0.45)" },
   deckFoot: { flexDirection: "row", alignItems: "center", marginTop: 12, gap: 10 },
-  deckCount: { fontFamily: SERIF, fontSize: 15, color: PAPER_MUTED },
-  deckCountNum: { fontSize: 24, fontWeight: "700", color: PAPER_INK },
-  deckStatus: { flex: 1, fontSize: 13.5, lineHeight: 18, color: PAPER_INK },
-  deckGo: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center" },
+  deckStatus: { flex: 1, fontSize: 15, fontWeight: "600", color: PAPER_INK },
+  deckGo: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" },
   reviewChip: {
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: 14,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: 12,
     borderWidth: 1.5,
     borderColor: PEN_RED,
   },
   reviewChipText: { fontSize: 13, fontWeight: "800", color: PEN_RED },
   stamp: {
     position: "absolute",
-    right: 58,
-    top: 18,
-    width: 84,
-    height: 84,
-    borderRadius: 42,
+    right: 52,
+    top: 14,
+    width: 78,
+    height: 78,
+    borderRadius: 39,
     borderWidth: 2.5,
     borderColor: PEN_RED,
     alignItems: "center",
     justifyContent: "center",
     opacity: 0.9,
   },
-  stampText: { fontSize: 12.5, lineHeight: 15, fontWeight: "900", color: PEN_RED, textAlign: "center" },
+  stampText: { fontSize: 12, lineHeight: 14, fontWeight: "900", color: PEN_RED, textAlign: "center" },
   addSlot: {
-    marginTop: 16,
     borderWidth: 1.5,
     borderStyle: "dashed",
     borderRadius: 14,
-    paddingVertical: 18,
+    paddingVertical: 14,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
@@ -1684,6 +2300,13 @@ const styles = StyleSheet.create({
 
   /* phiên luyện */
   playScroll: { padding: 18, paddingTop: 18, paddingBottom: 28 },
+  playFixed: { flex: 1, paddingHorizontal: 18, paddingTop: 18, paddingBottom: 14 },
+  gridFixed: { marginTop: 12, rowGap: 8 },
+  tileCompact: { minHeight: 58, paddingVertical: 10, justifyContent: "center" },
+  noteFixed: { marginTop: 12 },
+  primaryBtnFixed: { marginTop: 10 },
+  flashBodyDone: { minHeight: 0, paddingTop: 26, paddingBottom: 10 },
+  headwordDone: { fontSize: 30 },
   playHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 8, gap: 12 },
   playTitle: { flex: 1, fontSize: 13.5, fontWeight: "600" },
   stopText: { fontSize: 14, fontWeight: "700" },
@@ -1735,6 +2358,26 @@ const styles = StyleSheet.create({
   note: { marginTop: 16, borderLeftWidth: 3, paddingLeft: 12, paddingVertical: 2 },
   noteTitle: { fontSize: 15, fontWeight: "800" },
   noteText: { fontSize: 14.5, lineHeight: 21, marginTop: 3 },
+  noteWord: { fontFamily: SERIF, fontSize: 30, fontWeight: "700", marginTop: 6 },
+  infoRow: { flexDirection: "row", alignItems: "baseline", gap: 10, marginTop: 6 },
+  infoLabel: { width: 70, fontSize: 13, fontWeight: "600" },
+  infoValue: { flex: 1, fontSize: 15, lineHeight: 21, fontWeight: "600" },
+  infoValueBig: { fontSize: 17, fontWeight: "800" },
+  cardsWrap: { flex: 1, padding: 18, paddingBottom: 16 },
+  cardFace: { ...StyleSheet.absoluteFillObject, backfaceVisibility: "hidden" },
+  cardFront: { flex: 1, alignItems: "center", justifyContent: "center", paddingLeft: 44, paddingRight: 16 },
+  cardWord: { fontFamily: SERIF, fontSize: 56, fontWeight: "700", color: PAPER_INK, textAlign: "center" },
+  cardHint: { position: "absolute", bottom: 16, flexDirection: "row", alignItems: "center", gap: 6 },
+  cardHintText: { fontSize: 13, color: PAPER_MUTED, fontWeight: "600" },
+  cardBack: { flex: 1, paddingLeft: 50, paddingRight: 18, paddingTop: 26, paddingBottom: 16 },
+  cardBackWord: { fontFamily: SERIF, fontSize: 34, fontWeight: "700", color: PAPER_INK },
+  cardInfo: { marginTop: 8 },
+  cardExample: { marginTop: 14, paddingTop: 10, borderTopWidth: 1 },
+  cardExampleText: { fontFamily: SERIF, fontSize: 16, lineHeight: 23, color: PAPER_INK, fontStyle: "italic" },
+  cardExampleVi: { fontSize: 14.5, lineHeight: 21, color: PAPER_MUTED, marginTop: 3 },
+  cardNav: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 4 },
+  cardPrev: { width: 50, height: 50, borderRadius: 14, borderWidth: 1.5, alignItems: "center", justifyContent: "center", marginTop: 16 },
+  cardNext: { flex: 1 },
   example: { marginTop: 10, borderTopWidth: 1, paddingTop: 8 },
   exampleText: { fontFamily: SERIF, fontSize: 15.5, lineHeight: 22, fontStyle: "italic" },
   exampleVi: { fontSize: 14, lineHeight: 20, marginTop: 2 },
