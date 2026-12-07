@@ -1,0 +1,13 @@
+{
+  "name": "@water-check-in/couple-callkit",
+  "version": "1.0.0",
+  "description": "CallKit cho cuộc gọi thoại cặp đôi: giữ mic và âm thanh khi app chạy nền",
+  "license": "MIT",
+  "author": "water-check-in",
+  "homepage": "https://github.com",
+  "private": true,
+  "main": "src/index.js",
+  "peerDependencies": {
+    "expo": "*"
+  }
+}

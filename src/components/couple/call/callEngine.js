@@ -17,6 +17,8 @@ const MAX_BITRATE = 24000;
 const ICE_WAIT_MS = 2000; // đợi gom candidate tối đa ngần này rồi gửi sdp
 const CONNECT_TIMEOUT_MS = 30000; // nghe máy rồi mà không nối được âm thanh -> bỏ
 const DISCONNECT_GRACE_MS = 30000; // chờ ICE và signaling khôi phục sau khi đổi mạng / app về foreground
+const RESTART_AFTER_MS = 3000; // ICE "disconnected" lâu hơn ngần này -> chủ động ICE restart (thường tự hồi trong 1-2 s)
+const RESTART_GAP_MS = 5000; // không restart dồn dập khi mạng chập chờn
 const WS_READY_MS = 6000;
 const PONG_TIMEOUT_MS = 5000;
 const HEARTBEAT_MS = 25000; // ping định kỳ trong cuộc gọi để proxy/server không đóng WebSocket rảnh khi app ở nền
@@ -57,7 +59,8 @@ const waitIce = (pc, ms) =>
   });
 
 export class CallEngine {
-  // deps: { apiBase, getToken(), rtc, incall, haptics?, WebSocketImpl?, fetchImpl?, onChange(state) }
+  // deps: { apiBase, getToken(), rtc, incall, callKit?, haptics?, WebSocketImpl?, fetchImpl?, onChange(state) }
+  //   callKit (iOS): { start(name), connected(), end(), setMuted(m) } — báo iOS đang có cuộc gọi để giữ mic/âm thanh khi ra nền
   constructor(deps) {
     this.d = deps;
     this.rtc = deps.rtc || null; // { RTCPeerConnection, RTCSessionDescription, mediaDevices } hoặc null nếu thư viện chưa có
@@ -76,6 +79,7 @@ export class CallEngine {
     this.role = null;
     this.pc = null;
     this._renegotiating = false;
+    this._lastRestart = 0;
     this.stream = null;
     this.offer = null;
     this._cfg = null;
@@ -170,10 +174,12 @@ export class CallEngine {
 
   onAppForeground() {
     // Timer disconnect có thể bị iOS đóng băng lúc app ngủ rồi bắn ngay khi thức dậy -> cho ICE một lượt chờ mới.
-    if (this.state.phase === "active" && this.pc && this.pc.connectionState === "disconnected") {
-      const gen = this.gen;
+    const pcState = this.pc?.connectionState;
+    if (this.state.phase === "active" && (pcState === "disconnected" || pcState === "failed")) {
       clearTimeout(this._t.disc);
-      this._t.disc = setTimeout(() => gen === this.gen && this._finish(this._why("Mất kết nối: ICE disconnected quá hạn"), "end"), DISCONNECT_GRACE_MS);
+      this._t.disc = null;
+      this._armLost(this.gen, pcState);
+      this._recover();
     }
     if (!this.wanted) return;
     if (this.state.phase !== "active") {
@@ -247,6 +253,7 @@ export class CallEngine {
   toggleMute() {
     const muted = !this.state.muted;
     this.stream?.getAudioTracks?.().forEach((t) => { t.enabled = !muted; }); // enabled=false: không tạo lại track, có DTX nên gần như không gửi gói
+    try { this.d.callKit?.setMuted?.(muted)?.catch?.(() => {}); } catch { /* bỏ qua */ }
     this._set({ muted });
   }
 
@@ -321,7 +328,10 @@ export class CallEngine {
     if (!d || !d.type) return;
     if (this.role === "callee" && d.type === "offer") {
       this.offer = d;
-      if (this.pc) await this._answer(this.gen);
+      if (this.pc) {
+        if (this.state.phase === "active") await this._refreshIce(this.pc); // offer ICE restart: lấy TURN mới cho phía mình
+        await this._answer(this.gen);
+      }
     } else if (this.role === "caller" && d.type === "answer" && this.pc) {
       const gen = this.gen;
       try {
@@ -337,8 +347,11 @@ export class CallEngine {
     const gen = this.gen;
     if (!pc || this._renegotiating || this.role !== "caller" || this.state.phase !== "active") return;
     this._renegotiating = true;
+    this._lastRestart = Date.now();
     this._set({ note: "Đang khôi phục kết nối…" });
     try {
+      await this._refreshIce(pc);
+      if (gen !== this.gen || pc !== this.pc) return;
       const offer = await pc.createOffer({ iceRestart: true });
       if (gen !== this.gen || pc !== this.pc) return;
       await pc.setLocalDescription({ type: "offer", sdp: tuneSdp(offer.sdp, this.audioCfg) });
@@ -354,10 +367,47 @@ export class CallEngine {
     }
   }
 
+  // Lấy tài khoản TURN mới trước khi ICE restart (tài khoản cũ có thể đã hết hạn sau cuộc gọi dài).
+  async _refreshIce(pc) {
+    try {
+      this._cfgP = null;
+      // tối đa 3 s: vừa đổi mạng thì HTTP có thể treo lâu, không để nó chặn việc khôi phục
+      const cfg = await Promise.race([this._config(), new Promise((r) => setTimeout(() => r(null), 3000))]);
+      if (pc === this.pc && cfg?.ice) pc.setConfiguration?.({ iceServers: cfg.ice, ...(cfg.pc || {}) });
+    } catch { /* mạng chưa có: dùng cấu hình cũ */ }
+  }
+
+  // Khôi phục WebRTC: người gọi tự ICE restart, người nghe nhờ server báo người gọi.
+  _recover() {
+    if (this.state.phase !== "active" || !this.pc || this.pc.connectionState === "connected") return;
+    const wait = RESTART_GAP_MS - (Date.now() - this._lastRestart);
+    if (wait > 0) { // vừa thử xong: hẹn thử lại thay vì bỏ qua
+      const gen = this.gen;
+      clearTimeout(this._t.restart);
+      this._t.restart = setTimeout(() => gen === this.gen && this._recover(), wait);
+      return;
+    }
+    if (this.role === "caller") {
+      this._renegotiate();
+    } else if (this._send({ t: "restart" })) {
+      this._lastRestart = Date.now();
+      this._set({ note: "Đang khôi phục kết nối…" });
+    }
+  }
+
+  // Hết DISCONNECT_GRACE_MS mà chưa nối lại thì mới kết thúc.
+  _armLost(gen, why) {
+    if (this._t.disc) return;
+    this._t.disc = setTimeout(() => gen === this.gen && this._finish(this._why(`Mất kết nối: ICE ${why} quá hạn`), "end"), DISCONNECT_GRACE_MS);
+  }
+
   // ── âm thanh ─────────────────────────────────────────────────────────────
   async _beginMedia() {
     const gen = this.gen;
     try {
+      // CallKit trước tiên: iOS coi đây là cuộc gọi thật -> mic không bị cắt khi ra nền, game/app khác không giành được âm thanh.
+      try { await this.d.callKit?.start?.(this.state.partner || ""); } catch { /* không có CallKit: vẫn gọi được khi app mở */ }
+      if (gen !== this.gen) return;
       try { this.incall?.start?.({ media: "audio" }); this.incall?.setForceSpeakerphoneOn?.(this.state.speaker); this.incall?.setKeepScreenOn?.(false); } catch { /* bỏ qua */ }
       const cfg = await this._config();
       const stream = await this.rtc.mediaDevices.getUserMedia({
@@ -413,14 +463,27 @@ export class CallEngine {
     if (s === "connected") {
       clearTimeout(this._t.conn);
       clearTimeout(this._t.disc);
-      if (this.state.phase !== "active") this._set({ phase: "active", startedAt: Date.now(), note: "" });
+      clearTimeout(this._t.restart);
+      this._t.disc = this._t.restart = null;
+      if (this.state.phase === "active" && this.state.note) this._set({ note: "" }); // đã hồi sau ICE restart
+      if (this.state.phase !== "active") {
+        this._set({ phase: "active", startedAt: Date.now(), note: "" });
+        try { this.d.callKit?.connected?.()?.catch?.(() => {}); } catch { /* bỏ qua */ }
+      }
       this._capBitrate();
       this._startHeartbeat();
     } else if (s === "disconnected") {
-      clearTimeout(this._t.disc);
-      this._t.disc = setTimeout(() => gen === this.gen && this._finish(this._why("Mất kết nối: ICE disconnected quá hạn"), "end"), DISCONNECT_GRACE_MS);
-    } else if (s === "failed" || s === "closed") {
-      this._finish(this._why(`Mất kết nối: ICE ${s}`), "end");
+      if (this.state.phase !== "active") return; // đang kết nối lần đầu: CONNECT_TIMEOUT lo
+      this._armLost(gen, s);
+      clearTimeout(this._t.restart);
+      this._t.restart = setTimeout(() => gen === this.gen && this._recover(), RESTART_AFTER_MS);
+    } else if (s === "failed") {
+      if (this.state.phase !== "active") { this._finish("Không kết nối được âm thanh", "end"); return; }
+      // Đổi Wi-Fi <-> 4G, máy bên kia bị treo vài giây...: thử ICE restart thay vì cúp ngay.
+      this._armLost(gen, s);
+      this._recover();
+    } else if (s === "closed") {
+      this._finish(this._why("Mất kết nối: ICE closed"), "end");
     }
   }
 
@@ -497,6 +560,7 @@ export class CallEngine {
     try { this.stream?.getTracks().forEach((t) => t.stop()); } catch { /* bỏ qua */ }
     try { this.pc?.close(); } catch { /* bỏ qua */ }
     try { this.incall?.stop?.(); } catch { /* bỏ qua */ }
+    try { this.d.callKit?.end?.()?.catch?.(() => {}); } catch { /* bỏ qua */ }
     try { this.d.foregroundCallService?.stop?.(); } catch { /* bỏ qua */ }
     this.stream = null;
     this.pc = null;

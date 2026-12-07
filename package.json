@@ -9,6 +9,7 @@
     "@react-native-community/slider": "5.2.1",
     "@react-native-masked-view/masked-view": "0.3.2",
     "@water-check-in/call-foreground-service": "file:modules/call-foreground-service",
+    "@water-check-in/couple-callkit": "file:modules/couple-callkit",
     "expo": "~58.0.26",
     "expo-alternate-app-icons": "^11.0.0",
     "expo-asset": "~58.0.21",

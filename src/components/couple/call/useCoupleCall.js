@@ -14,12 +14,14 @@ import { CallEngine, IDLE } from "./callEngine";
 
 const foregroundCallService =
   Platform.OS === "android" ? requireOptionalNativeModule("CallForegroundService") : null;
+// iOS: CallKit giữ mic + âm thanh khi app ra nền và không để app khác (game...) giành mất phiên âm thanh.
+const callKit = Platform.OS === "ios" ? requireOptionalNativeModule("CoupleCallKit") : null;
 
 const loadNativeCallDeps = () => {
   const expoGo =
     Constants.executionEnvironment === "storeClient" ||
     Constants.appOwnership === "expo";
-  if (expoGo) return { incall: null, rtc: null };
+  if (expoGo) return { incall: null, rtc: null, audioSession: null };
   try {
     const inCallModule = require("react-native-incall-manager");
     const InCallManager = inCallModule.default || inCallModule;
@@ -31,9 +33,10 @@ const loadNativeCallDeps = () => {
         RTCSessionDescription: webrtc.RTCSessionDescription,
         mediaDevices: webrtc.mediaDevices,
       },
+      audioSession: webrtc.RTCAudioSession || null,
     };
   } catch {
-    return { incall: null, rtc: null };
+    return { incall: null, rtc: null, audioSession: null };
   }
 };
 
@@ -50,10 +53,24 @@ export default function useCoupleCall({ token, apiBase, enabled }) {
       rtc: nativeDeps.rtc,
       incall: nativeDeps.incall,
       foregroundCallService,
+      callKit: nativeDeps.rtc ? callKit : null,
       haptics: () => Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning),
       keepWs: () => AppState.currentState === "active",
       onChange: (s) => { if (mounted.current) setUi(s); },
   }));
+
+  // Sự kiện từ CallKit: kết thúc / tắt mic ở màn hình khoá, và báo WebRTC khi iOS bật/tắt phiên âm thanh cuộc gọi.
+  useEffect(() => {
+    if (!callKit || !nativeDeps.rtc) return undefined;
+    const audio = nativeDeps.audioSession;
+    const subs = [
+      callKit.addListener("onEnd", () => eng.hangup()),
+      callKit.addListener("onMute", ({ muted }) => { if (!!muted !== eng.state.muted) eng.toggleMute(); }),
+      callKit.addListener("onActivate", () => { try { audio?.audioSessionDidActivate?.(); } catch { /* bỏ qua */ } }),
+      callKit.addListener("onDeactivate", () => { try { audio?.audioSessionDidDeactivate?.(); } catch { /* bỏ qua */ } }),
+    ];
+    return () => subs.forEach((s) => s.remove());
+  }, [eng, nativeDeps]);
 
   useEffect(() => {
     tokenRef.current = token;

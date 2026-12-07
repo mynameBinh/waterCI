@@ -14,7 +14,8 @@
       "infoPlist": {
         "NSMicrophoneUsageDescription": "Ứng dụng cần micro để thực hiện cuộc gọi thoại giữa hai người trong cặp đôi.",
         "UIBackgroundModes": [
-          "audio"
+          "audio",
+          "voip"
         ]
       }
     },
