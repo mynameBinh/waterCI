@@ -129,21 +129,28 @@ jobs:
             COMPILER_INDEX_STORE_ENABLE=NO \
             build | (command -v xcbeautify >/dev/null && xcbeautify --quieter || cat)
 
+      # Đặt tên file theo phiên bản trong app.json, ví dụ "Whale check-in 3.5.6.ipa"
       - name: Pack Unsigned IPA
+        id: pack
         working-directory: ios
         run: |
+          VERSION=$(node -p "require('../app.json').expo.version")
+          IPA_NAME="Whale check-in ${VERSION}.ipa"
           APP_PATH=$(ls -d build/Build/Products/Release-iphoneos/*.app | head -n 1)
-          echo "App: $APP_PATH"
-          rm -rf Payload expo_unsigned.ipa
+          echo "App: $APP_PATH | IPA: $IPA_NAME"
+          rm -rf Payload *.ipa
           mkdir Payload
           cp -R "$APP_PATH" Payload/
-          zip -qry expo_unsigned.ipa Payload
-          ls -lh expo_unsigned.ipa
+          zip -qry "$IPA_NAME" Payload
+          ls -lh "$IPA_NAME"
+          echo "ipa_path=ios/${IPA_NAME}" >> "$GITHUB_OUTPUT"
 
+      # archive: false -> tải thẳng file .ipa lên, không bọc trong file zip
+      # (artifact lấy đúng tên file, nên tải về là ra "Whale check-in x.y.z.ipa")
       - name: Upload IPA Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: expo-unsigned-ipa
-          path: ios/expo_unsigned.ipa
+          path: ${{ steps.pack.outputs.ipa_path }}
+          archive: false
           if-no-files-found: error
           retention-days: 14
