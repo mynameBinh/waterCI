@@ -20,6 +20,7 @@ import {
   ActivityIndicator,
   Alert,
   Animated,
+  AppState,
   Easing,
   Keyboard,
   Platform,
@@ -79,6 +80,40 @@ const localDay = () => {
   const d = new Date(Date.now() + 7 * 3600 * 1000); // ngày theo giờ VN, khớp với backend
   return d.toISOString().slice(0, 10);
 };
+// Gợi ý nghĩa khi chọn sai mà không lộ đáp án: chữ cái đầu + số chữ, vd: Nghĩa bắt đầu bằng "s", 2 chữ
+const meaningHint = (meaning = "") => {
+  const first = String(meaning).split(/[,;(/]/)[0].trim();
+  if (!first) return "";
+  const n = first.split(/\s+/).filter(Boolean).length;
+  return `Nghĩa bắt đầu bằng "${first[0].toLowerCase()}", ${n} chữ`;
+};
+// Ngày (giờ VN) hiện tại, tự đổi lúc 0 giờ và mỗi lần mở lại app -> tiến độ từ vựng về 0 như uống nước / task.
+// tick: tăng mỗi lần app quay lại (để tải lại tiến độ, kể cả khi vẫn cùng ngày).
+function useStudyDay() {
+  const [state, setState] = useState(() => ({ day: localDay(), tick: 0 }));
+  useEffect(() => {
+    let timer;
+    const arm = () => {
+      clearTimeout(timer);
+      const ms = 86400000 - ((Date.now() + 7 * 3600 * 1000) % 86400000) + 2000; // tới 0 giờ VN (+2s cho server kịp sang ngày)
+      timer = setTimeout(() => {
+        setState((s) => ({ day: localDay(), tick: s.tick + 1 }));
+        arm();
+      }, ms);
+    };
+    arm();
+    const sub = AppState.addEventListener("change", (st) => {
+      if (st !== "active") return;
+      setState((s) => ({ day: localDay(), tick: s.tick + 1 }));
+      arm(); // máy ngủ làm setTimeout trễ -> hẹn lại
+    });
+    return () => {
+      clearTimeout(timer);
+      sub.remove();
+    };
+  }, []);
+  return state;
+}
 
 const MODES = {
   vocab: { label: "Học từ vựng", icon: "albums-outline" },
@@ -875,6 +910,38 @@ const fmtOrigin = (lang, s) => {
 };
 
 // Một dòng "nhãn: nội dung" trong phần giải thích / mặt sau thẻ
+// Mặt chữ từng chữ Hán / kanji: chữ to bên trái, bên phải là bộ thủ, thành phần và cấu tạo (gợi ý khi chọn sai)
+const GLYPH_LANGS = ["zh", "ja"]; // có chữ Hán thật (tiếng Hàn viết Hangul)
+const GlyphHints = ({ glyphs, colors, accent }) => (
+  <View style={styles.glyphList}>
+    {glyphs.map((g, i) => (
+      <View key={`${g.c}${i}`} style={[styles.glyphRow, { borderColor: colors.border }]}>
+        <Text style={[styles.glyphChar, { color: accent }]}>{g.c}</Text>
+        <View style={styles.flex}>
+          {!!g.radical && (
+            <Text style={[styles.glyphLine, { color: colors.text }]}>
+              <Text style={[styles.glyphKey, { color: colors.textMuted }]}>Bộ thủ </Text>
+              {g.radical}
+            </Text>
+          )}
+          {!!g.parts && (
+            <Text style={[styles.glyphLine, { color: colors.text }]}>
+              <Text style={[styles.glyphKey, { color: colors.textMuted }]}>Ghép từ </Text>
+              {g.parts}
+            </Text>
+          )}
+          {!!g.how && (
+            <Text style={[styles.glyphLine, { color: colors.text }]}>
+              <Text style={[styles.glyphKey, { color: colors.textMuted }]}>Cấu tạo </Text>
+              {g.how}
+            </Text>
+          )}
+        </View>
+      </View>
+    ))}
+  </View>
+);
+
 const InfoRow = ({ label, children, color, labelColor, big }) => (
   <View style={styles.infoRow}>
     <Text style={[styles.infoLabel, { color: labelColor }]}>{label}</Text>
@@ -1126,6 +1193,7 @@ const LanguageDeck = memo(function LanguageDeck({ item, cat, onLearn, onReview, 
   };
   const moreN = Math.max(10, item.daily_count || 10);
   const left = total - today.done;
+  const learnedToday = (today.done || 0) + (today.extra || 0); // học thêm thì vượt mục tiêu, vd 20 / 10
   const status = today.finished
     ? `Xong, đã thuộc ${item.learned} từ`
     : today.answered
@@ -1170,7 +1238,7 @@ const LanguageDeck = memo(function LanguageDeck({ item, cat, onLearn, onReview, 
             </View>
 
             <Text style={styles.deckBig}>
-              <Text style={[styles.deckBigNum, { color: today.finished ? PAPER_INK : A.vocabPaper }]}>{today.done}</Text>
+              <Text style={[styles.deckBigNum, { color: today.finished ? PAPER_INK : A.vocabPaper }]}>{learnedToday}</Text>
               <Text style={styles.deckBigOf}> / {total} từ hôm nay</Text>
             </Text>
 
@@ -1272,7 +1340,7 @@ const LanguageDeck = memo(function LanguageDeck({ item, cat, onLearn, onReview, 
 });
 
 /* ───────────────────────── Khung TỪ VỰNG ───────────────────────── */
-function VocabPanel({ api, colors, onLanguages, initialData, cacheKey }) {
+function VocabPanel({ api, colors, onLanguages, initialData, cacheKey, day, tick }) {
   const A = useAccent();
   const reduceMotion = useReduceMotion();
   // Có sẵn danh sách ngôn ngữ (tab đã tải ở màn hình đầu) -> hiện ngay, cập nhật ngầm, không chờ vòng quay.
@@ -1315,6 +1383,25 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey }) {
   useEffect(() => {
     load(hasInit);
   }, [load]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Sang ngày mới / mở lại app: tải lại tiến độ (về 0 khi qua 0 giờ). Đang học dở thì để yên, về sổ từ sẽ tải lại.
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const seen = useRef({ day, tick });
+  useEffect(() => {
+    const prev = seen.current;
+    seen.current = { day, tick };
+    if (prev.day === day && prev.tick === tick) return;
+    const newDay = prev.day !== day;
+    if (newDay) moreRef.current = null; // lượt học thêm tải sẵn hôm qua
+    const v = viewRef.current;
+    if (v === "home") load(true);
+    else if (newDay && (v === "summary" || v === "error")) {
+      setSession(null);
+      setScore(null);
+      load(true);
+      setView("home");
+    }
+  }, [day, tick, load]);
 
   // ── Bộ từ hôm nay đã có sẵn trên server (AI ra từ trước 00:00). Vẫn tải trước khi mở sổ từ để chạm thẻ là vào học ngay;
   //    ngôn ngữ vừa thêm thì lần tải này cũng là lúc server cho AI ra bộ đầu tiên.
@@ -1477,6 +1564,12 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey }) {
       if (session.kind === "more") {
         if (!correct || sentRef.current.has(w.word)) return; // đúng mới lưu là đã thuộc (không ra lại, 3 ngày sau ôn)
         sentRef.current.add(w.word);
+        const lg = session.lang.language;
+        setData((d) =>
+          d
+            ? { ...d, languages: d.languages.map((l) => (l.language === lg ? { ...l, today: { ...l.today, extra: (l.today?.extra || 0) + 1 } } : l)) }
+            : d,
+        );
         const { word, meaning, phonetic, example, example_vi, origin, memo, options, answer } = w;
         api("/api/study/vocab/learned", {
           method: "POST",
@@ -1508,10 +1601,21 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey }) {
     setView("cards");
   }, []);
   const completeToday = async () => {
-    const r = await api("/api/study/vocab/today/complete", {
-      method: "POST",
-      body: JSON.stringify({ language: session.lang.language, day: session.day }),
-    });
+    let r;
+    try {
+      r = await api("/api/study/vocab/today/complete", {
+        method: "POST",
+        body: JSON.stringify({ language: session.lang.language, day: session.day }),
+      });
+    } catch (e) {
+      if (!/chưa trả lời đúng/i.test(String(e?.message))) throw e;
+      // bộ hôm nay vừa được AI bù thêm từ (trước đó ra thiếu) -> về sổ từ học nốt
+      dropPrefetch(session.lang.language);
+      setErr("Bộ từ hôm nay vừa có thêm từ cho đủ số bạn chọn, học nốt nhé.");
+      load(true);
+      setView("home");
+      return;
+    }
     const wasFinished = data?.languages?.find((l) => l.language === session.lang.language)?.today?.finished;
     patchToday(session.lang.language, { finished: true, answered: true });
     if (!wasFinished) setCelebrate(session.lang.language);
@@ -1724,10 +1828,10 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey }) {
               <Text style={[styles.headword, answered && styles.headwordDone]} adjustsFontSizeToFit numberOfLines={answered ? 1 : 2}>
                 {w.word}
               </Text>
-              {!!w.phonetic && peek === w.word && <Text style={styles.phonetic}>{w.phonetic}</Text>}
+              {!!w.phonetic && (answered || peek === w.word) && <Text style={styles.phonetic}>{w.phonetic}</Text>}
               {!answered && <Text style={styles.ask}>Nghĩa của từ này là gì?</Text>}
             </View>
-            {!!w.phonetic && (
+            {!!w.phonetic && !answered && (
               <TouchableOpacity
                 onPress={() => {
                   tap();
@@ -1783,22 +1887,40 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey }) {
               )}
             </>
           ) : session.kind !== "review" ? (
-            // Sai: không lộ nghĩa (sẽ chọn lại cuối lượt), chỉ đưa thông tin giúp nhớ
+            // Sai: không lộ nghĩa (sẽ chọn lại cuối lượt), chỉ đưa phiên âm + gợi ý giúp nhớ
             <>
+              {!!w.phonetic && (
+                <InfoRow label="Phiên âm" color={colors.text} labelColor={colors.textMuted} big>
+                  {w.phonetic}
+                </InfoRow>
+              )}
               {!!w.origin && (
                 <InfoRow label={originLabel(session.lang.language)} color={A.vocabPaper} labelColor={colors.textMuted} big>
                   {fmtOrigin(session.lang.language, w.origin)}
                 </InfoRow>
               )}
-              {!!w.phonetic && (
-                <InfoRow label="Phiên âm" color={colors.text} labelColor={colors.textMuted}>
-                  {w.phonetic}
+              {/* Tiếng Trung / Nhật: gợi ý bằng mặt chữ, bộ thủ và cấu tạo từng chữ Hán */}
+              {GLYPH_LANGS.includes(session.lang.language) && w.glyphs?.length ? (
+                <GlyphHints glyphs={w.glyphs} colors={colors} accent={A.vocabPaper} />
+              ) : (
+                <>
+              <InfoRow label="Gợi ý" color={colors.text} labelColor={colors.textMuted}>
+                {w.memo || meaningHint(w.meaning)}
+              </InfoRow>
+              {!!w.memo && !!meaningHint(w.meaning) && (
+                <InfoRow label="Nghĩa" color={colors.text} labelColor={colors.textMuted}>
+                  {meaningHint(w.meaning)}
                 </InfoRow>
               )}
-              {!!w.memo && (
-                <InfoRow label="Cách nhớ" color={colors.text} labelColor={colors.textMuted}>
-                  {w.memo}
-                </InfoRow>
+              {!!w.example && (
+                <View style={[styles.example, { borderColor: colors.border }]}>
+                  <Text style={[styles.exampleText, { color: colors.text }]}>{w.example}</Text>
+                  {!!w.example_phonetic && (
+                    <Text style={[styles.exampleRead, { color: colors.textMuted }]}>{w.example_phonetic}</Text>
+                  )}
+                </View>
+              )}
+                </>
               )}
             </>
           ) : (
@@ -2456,7 +2578,7 @@ const HiliteTrack = memo(function HiliteTrack({ flag, done, total, finished, loa
         )}
       </View>
       <Text style={[styles.trackCount, { color: finished ? colors.primary : colors.textMuted }]}>
-        {finished ? "Xong" : `${done}/${total}`}
+        {finished && done <= total ? "Xong" : `${done}/${total}`}
       </Text>
     </View>
   );
@@ -2465,7 +2587,10 @@ const HiliteTrack = memo(function HiliteTrack({ flag, done, total, finished, loa
 const TodayProgress = memo(function TodayProgress({ langs, catalog, loaded, reduceMotion, onPress, note, colors, isDark, onLayout }) {
   const A = useAccent();
   const total = langs.reduce((s, l) => s + (l.today?.total || l.daily_count || 0), 0);
-  const done = langs.reduce((s, l) => s + Math.min(l.today?.done || 0, l.today?.total || l.daily_count || 0), 0);
+  const done = langs.reduce(
+    (s, l) => s + Math.min(l.today?.done || 0, l.today?.total || l.daily_count || 0) + (l.today?.extra || 0),
+    0,
+  ); // gồm cả từ học thêm -> có thể vượt mục tiêu (20 / 10)
   const finished = langs.length > 0 && langs.every((l) => l.today?.finished);
   const ratio = finished ? 1 : total ? Math.min(1, done / total) : 0;
 
@@ -2540,7 +2665,7 @@ const TodayProgress = memo(function TodayProgress({ langs, catalog, loaded, redu
                 <HiliteTrack
                   key={l.language}
                   flag={catalog[l.language]?.flag || "📘"}
-                  done={Math.min(l.today?.done || 0, t)}
+                  done={Math.min(l.today?.done || 0, t) + (l.today?.extra || 0)}
                   total={t}
                   finished={!!l.today?.finished}
                   loaded={loaded}
@@ -2622,11 +2747,12 @@ const StudyTab = memo(function StudyTab({ token, apiBase, authFetch, active = tr
   const progTop = H ? Math.max(6, H * 0.45 - (progH + GAP + BTN_H) / 2) : 0;
   const idleTop = progTop + progH + GAP;
 
-  // Lấy tình hình ngôn ngữ khi mở tab (ở màn hình đầu)
+  // Lấy tình hình ngôn ngữ khi mở tab (ở màn hình đầu), sang ngày mới và mỗi lần mở lại app
+  const { day, tick } = useStudyDay();
   useEffect(() => {
     if (!active || mode || !token) return;
     api("/api/study/languages").then(setLangInfo).catch(() => {});
-  }, [active, mode, token, api]);
+  }, [active, mode, token, api, day, tick]);
 
   const modeRef = useRef(mode);
   modeRef.current = mode;
@@ -2831,7 +2957,7 @@ const StudyTab = memo(function StudyTab({ token, apiBase, authFetch, active = tr
                 <View style={[styles.frameEdge, { backgroundColor: accents.vocab[`${shown}Bg`] }]} />
                 <Accent.Provider value={accents[shown] || accents.vocab}>
                   {shown === "vocab" ? (
-                    <VocabPanel api={api} colors={colors} onLanguages={onLanguages} initialData={langInfo} cacheKey={token} />
+                    <VocabPanel api={api} colors={colors} onLanguages={onLanguages} initialData={langInfo} cacheKey={token} day={day} tick={tick} />
                   ) : (
                     <QuizPanel api={api} colors={colors} owner={owner} />
                   )}
@@ -3138,6 +3264,11 @@ const styles = StyleSheet.create({
   noteText: { fontSize: 14.5, lineHeight: 21, marginTop: 3 },
   noteWord: { fontFamily: SERIF, fontSize: 30, fontWeight: "700", marginTop: 6 },
   infoRow: { flexDirection: "row", alignItems: "baseline", gap: 10, marginTop: 6 },
+  glyphList: { marginTop: 8, gap: 6 },
+  glyphRow: { flexDirection: "row", gap: 12, alignItems: "flex-start", borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 6 },
+  glyphChar: { fontSize: 34, lineHeight: 40, fontWeight: "600", minWidth: 40, textAlign: "center" },
+  glyphLine: { fontSize: 13.5, lineHeight: 19 },
+  glyphKey: { fontSize: 12, fontWeight: "700" },
   infoLabel: { width: 70, fontSize: 13, fontWeight: "600" },
   infoValue: { flex: 1, fontSize: 15, lineHeight: 21, fontWeight: "600" },
   infoValueBig: { fontSize: 17, fontWeight: "800" },
