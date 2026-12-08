@@ -6,25 +6,20 @@
 // =============================================================================
 import { Ionicons } from "@expo/vector-icons";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import * as Haptics from "expo-haptics";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
-import { Alert, Animated, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { Avatar } from "../Avatar";
 import { Btn, Input } from "../shared/FormControls";
+import { ShimmerGroup, SkeletonBlock } from "../shared/Skeleton";
+import AnimatedListItem from "../shared/AnimatedListItem";
+import { haptic } from "../../utils/feedback";
 
 const PAGE = 14; // số ngày mỗi trang khi cuộn tải thêm (server giới hạn 31)
 const FIRST_PAGE = 7; // trang ĐẦU nhỏ hơn -> server trả nhanh hơn; thiếu thì tự tải thêm cho đầy khung
 const CACHE_KEY = (k) => `couple_diary:${k}`;
 const MAX_NOTE = 800;
-const buzz = (kind = "light") => {
-  try {
-    if (kind === "ok")
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    else Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-  } catch {
-    /* thiết bị không hỗ trợ rung: bỏ qua */
-  }
-};
+// rung dùng chung (utils/feedback): "ok" = hoàn tất, còn lại = chạm nhẹ
+const buzz = (kind) => (kind === "ok" ? haptic.success() : haptic.tap());
 
 // Trang mới nhất thay thế các ngày trùng; các trang cũ đã tải (cũ hơn trang đầu) được giữ lại.
 function mergeFirstPage(prev, page) {
@@ -217,31 +212,20 @@ export function useDiary(api, enabled = true, cacheKey = "") {
 }
 
 // ── khung xương khi tải lần đầu ──
-export const Skeleton = ({ colors }) => {
-  const op = useRef(new Animated.Value(0.45)).current;
-  useEffect(() => {
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(op, { toValue: 1, duration: 700, useNativeDriver: true }),
-        Animated.timing(op, { toValue: 0.45, duration: 700, useNativeDriver: true }),
-      ]),
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [op]);
-  const bar = (w, h = 12) => <View style={{ width: w, height: h, borderRadius: 6, backgroundColor: colors.border, marginBottom: 8 }} />;
-  return (
-    <Animated.View style={{ opacity: op }} accessibilityLabel="Đang tải nhật ký">
+export const Skeleton = ({ colors }) => (
+  // khung chờ có vệt sáng chạy qua (component dùng chung), giữ đúng bố cục thẻ ngày
+  <ShimmerGroup>
+    <View accessibilityRole="progressbar" accessibilityLabel="Đang tải nhật ký">
       {[0, 1].map((i) => (
         <View key={i} style={[styles.day, { backgroundColor: colors.background }]}>
-          {bar(70, 14)}
-          {bar("90%")}
-          {bar("60%")}
+          <SkeletonBlock width={70} height={14} />
+          <SkeletonBlock width="90%" style={{ marginTop: 8 }} />
+          <SkeletonBlock width="60%" style={{ marginTop: 8 }} />
         </View>
       ))}
-    </Animated.View>
-  );
-};
+    </View>
+  </ShimmerGroup>
+);
 
 // ── một dòng: avatar nhỏ + tên + nội dung ──
 const Line = ({ colors, who, avatar, children }) => (
@@ -405,8 +389,10 @@ const DayCard = memo(function DayCard({ colors, day, avatars, partnerName, busy,
         </Line>
       )}
 
-      {day.notes.map((n) => (
-        <NoteLine key={n.id} colors={colors} note={n} avatar={n.mine ? myAv : pAv} busy={busy} onEdit={onEdit} onRemove={onRemove} />
+      {day.notes.map((n, i) => (
+        <AnimatedListItem key={n.id} index={i}>
+          <NoteLine colors={colors} note={n} avatar={n.mine ? myAv : pAv} busy={busy} onEdit={onEdit} onRemove={onRemove} />
+        </AnimatedListItem>
       ))}
       {day.is_today && !hasMyNote && <Composer colors={colors} busy={busy} onAdd={onAdd} />}
     </View>

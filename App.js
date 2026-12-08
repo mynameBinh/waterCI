@@ -4,8 +4,8 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
-import AuthScreen from './src/screen/AuthScreen';
-import DashboardScreen from './src/screen/DashboardScreen';
+import AuthScreen from './src/screens/AuthScreen';
+import DashboardScreen from './src/screens/DashboardScreen';
 // 👇 Import bộ não Theme
 import { ThemeProvider } from './src/context/ThemeContext';
 // 👇 Animation mở app (phải nằm trong ThemeProvider)

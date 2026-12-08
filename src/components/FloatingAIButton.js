@@ -1,5 +1,4 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import * as Haptics from "expo-haptics";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   Animated,
@@ -17,9 +16,12 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AI_THEMES, getAiAvatarStyle } from "../context/aiThemes";
 import { useAiAgent } from "../context/aiAgents";
 import { useTheme } from "../context/ThemeContext";
+import { haptic } from "../utils/feedback";
 import { AVATAR_NATIVE_FACING, useAiAvatar } from "./AIChatModal";
 
 // ── Nút AI nổi kiểu AssistiveTouch ──────────────────────────────────────────
+//  • Mọi animation chạy bằng native driver (luồng UI): bay / hít mép / bong bóng vẫn mượt khi JS đang bận (vd. AI đang trả lời).
+//    Vì vậy MỌI Animated.Value ở đây chỉ được dùng cho transform / opacity và luôn useNativeDriver: true (không trộn hai driver).
 //  • Kéo đi bất cứ đâu trên màn hình; thả ra sẽ tự hít vào mép trái / phải gần nhất.
 //  • Chạm nhẹ (không kéo) -> gọi onPress (mở khung chat).
 //  • Nhớ vị trí lần trước (AsyncStorage), tự làm mờ khi không dùng.
@@ -67,8 +69,8 @@ const TypingDots = memo(function TypingDots({ color }) {
       Animated.loop(
         Animated.sequence([
           Animated.delay(i * 160),
-          Animated.timing(d, { toValue: 1, duration: 280, useNativeDriver: false }),
-          Animated.timing(d, { toValue: 0.3, duration: 280, useNativeDriver: false }),
+          Animated.timing(d, { toValue: 1, duration: 280, useNativeDriver: true }),
+          Animated.timing(d, { toValue: 0.3, duration: 280, useNativeDriver: true }),
           Animated.delay(320 - i * 160),
         ]),
       ),
@@ -132,8 +134,8 @@ const FloatingAIButton = memo(function FloatingAIButton({
   const liftedRef = useRef(false);
 
   useEffect(() => {
-    if (hidden) Animated.timing(hide, { toValue: 1, duration: 140, useNativeDriver: false }).start();
-    else Animated.spring(hide, { toValue: 0, useNativeDriver: false, friction: 5, tension: 140 }).start();
+    if (hidden) Animated.timing(hide, { toValue: 1, duration: 140, useNativeDriver: true }).start();
+    else Animated.spring(hide, { toValue: 0, useNativeDriver: true, friction: 5, tension: 140 }).start();
   }, [hidden, hide]);
 
   const posRef = useRef({ x: bounds.maxX, y: Math.max(bounds.minY, bounds.maxY - 80) });
@@ -149,7 +151,7 @@ const FloatingAIButton = memo(function FloatingAIButton({
     Animated.timing(flip, {
       toValue: faceSide === AVATAR_NATIVE_FACING ? -1 : 1,
       duration: 220,
-      useNativeDriver: false,
+      useNativeDriver: true,
     }).start();
   }, [faceSide, flip]);
   const yRatioRef = useRef(null); // 0..1 trong khoảng minY..maxY (để thích ứng khi đổi kích thước màn hình)
@@ -171,13 +173,13 @@ const FloatingAIButton = memo(function FloatingAIButton({
 
   const wake = useRef(() => {
     clearTimeout(idleTimer.current);
-    Animated.timing(opacity, { toValue: 1, duration: 120, useNativeDriver: false }).start();
+    Animated.timing(opacity, { toValue: 1, duration: 120, useNativeDriver: true }).start();
   }).current;
 
   const scheduleIdle = useRef(() => {
     clearTimeout(idleTimer.current);
     idleTimer.current = setTimeout(() => {
-      Animated.timing(opacity, { toValue: idleOpacityRef.current, duration: 350, useNativeDriver: false }).start();
+      Animated.timing(opacity, { toValue: idleOpacityRef.current, duration: 350, useNativeDriver: true }).start();
     }, IDLE_MS);
   }).current;
 
@@ -202,11 +204,11 @@ const FloatingAIButton = memo(function FloatingAIButton({
     Animated.parallel([
       Animated.spring(x, {
         toValue: side === "left" ? b.minX : b.maxX,
-        useNativeDriver: false,
+        useNativeDriver: true,
         friction: 7,
         tension: 70,
       }),
-      Animated.spring(y, { toValue: toY, useNativeDriver: false, friction: 8 }),
+      Animated.spring(y, { toValue: toY, useNativeDriver: true, friction: 8 }),
     ]).start();
     persist();
     scheduleIdle();
@@ -247,8 +249,8 @@ const FloatingAIButton = memo(function FloatingAIButton({
         : b.minY + ratio * (b.maxY - b.minY);
     if (animated) {
       Animated.parallel([
-        Animated.spring(x, { toValue: toX, useNativeDriver: false }),
-        Animated.spring(y, { toValue: toY, useNativeDriver: false }),
+        Animated.spring(x, { toValue: toX, useNativeDriver: true }),
+        Animated.spring(y, { toValue: toY, useNativeDriver: true }),
       ]).start();
     } else {
       x.setValue(toX);
@@ -286,7 +288,7 @@ const FloatingAIButton = memo(function FloatingAIButton({
     if (settledRef.current && !dockHandoff) {
       settledRef.current = false;
       onDockSettleRef.current?.(false);
-      Animated.timing(handoffFade, { toValue: 1, duration: 140, useNativeDriver: false }).start();
+      Animated.timing(handoffFade, { toValue: 1, duration: 140, useNativeDriver: true }).start();
     }
     if (dockX != null && dockY != null) {
       clearTimeout(returnTimer.current);
@@ -301,7 +303,7 @@ const FloatingAIButton = memo(function FloatingAIButton({
       }
       const scaleTo = DOCK_SCALE && dockSize ? dockSize / SIZE : 1; // handoff: KHÔNG phóng to nút khi bay (cá tự lớn dần lúc hiện ra)
       if (dockHandoff) {
-        const fly = { duration: 440, easing: Easing.out(Easing.cubic), useNativeDriver: false };
+        const fly = { duration: 440, easing: Easing.out(Easing.cubic), useNativeDriver: true };
         Animated.parallel([
           Animated.timing(x, { toValue: dockX - SIZE / 2, ...fly }),
           Animated.timing(y, { toValue: dockY - SIZE / 2, ...fly }),
@@ -313,14 +315,14 @@ const FloatingAIButton = memo(function FloatingAIButton({
           onDockSettleRef.current?.(true); // -> cá "Bạn" bắt đầu hiện (nằm sau nút, nút vẫn đặc 100%)
           fadeTimer.current = setTimeout(() => {
             if (!settledRef.current || !targetLiveRef.current) return;
-            Animated.timing(handoffFade, { toValue: 0, duration: HANDOFF_FADE_MS, useNativeDriver: false }).start();
+            Animated.timing(handoffFade, { toValue: 0, duration: HANDOFF_FADE_MS, useNativeDriver: true }).start();
           }, HANDOFF_FADE_DELAY);
         });
       } else {
         Animated.parallel([
-          Animated.spring(x, { toValue: dockX - SIZE / 2, useNativeDriver: false, friction: 8, tension: 55 }),
-          Animated.spring(y, { toValue: dockY - SIZE / 2, useNativeDriver: false, friction: 8, tension: 55 }),
-          Animated.spring(dockScale, { toValue: scaleTo, useNativeDriver: false, friction: 7, tension: 70 }),
+          Animated.spring(x, { toValue: dockX - SIZE / 2, useNativeDriver: true, friction: 8, tension: 55 }),
+          Animated.spring(y, { toValue: dockY - SIZE / 2, useNativeDriver: true, friction: 8, tension: 55 }),
+          Animated.spring(dockScale, { toValue: scaleTo, useNativeDriver: true, friction: 7, tension: 70 }),
         ]).start();
       }
     } else if (dockedRef.current) {
@@ -335,14 +337,14 @@ const FloatingAIButton = memo(function FloatingAIButton({
           settledRef.current = false;
           onDockSettleRef.current?.(false);
         }
-        Animated.timing(handoffFade, { toValue: 1, duration: 140, useNativeDriver: false }).start();
+        Animated.timing(handoffFade, { toValue: 1, duration: 140, useNativeDriver: true }).start();
         const home = homeRef.current; // giữ tới khi nút về hẳn chỗ cũ
         const toX = sideRef.current === "left" ? b.minX : b.maxX;
         const toY = clamp(home ? home.y : posRef.current.y, b.minY, b.maxY);
         Animated.parallel([
-          Animated.spring(x, { toValue: toX, useNativeDriver: false, friction: 8, tension: 55 }),
-          Animated.spring(y, { toValue: toY, useNativeDriver: false, friction: 8, tension: 55 }),
-          Animated.spring(dockScale, { toValue: 1, useNativeDriver: false, friction: 7, tension: 70 }),
+          Animated.spring(x, { toValue: toX, useNativeDriver: true, friction: 8, tension: 55 }),
+          Animated.spring(y, { toValue: toY, useNativeDriver: true, friction: 8, tension: 55 }),
+          Animated.spring(dockScale, { toValue: 1, useNativeDriver: true, friction: 7, tension: 70 }),
         ]).start(() => {
           if (dockedRef.current) return; // lại có bước bay đi mới -> giữ nguyên trạng thái bay
           // kể cả khi bị ngắt bởi applyLayout (đổi kích thước...) vẫn phải thoát trạng thái docked, nếu không nút kẹt pointerEvents="none"
@@ -369,7 +371,7 @@ const FloatingAIButton = memo(function FloatingAIButton({
   useEffect(() => {
     clearBubbleTimers();
     if (!bubble) {
-      Animated.timing(bAnim, { toValue: 0, duration: 180, useNativeDriver: false }).start(() => {
+      Animated.timing(bAnim, { toValue: 0, duration: 180, useNativeDriver: true }).start(() => {
         setShown(null);
         scheduleIdle();
       });
@@ -379,7 +381,7 @@ const FloatingAIButton = memo(function FloatingAIButton({
     setTyping(true);
     wake();
     bAnim.setValue(0);
-    Animated.spring(bAnim, { toValue: 1, useNativeDriver: false, friction: 7, tension: 90 }).start();
+    Animated.spring(bAnim, { toValue: 1, useNativeDriver: true, friction: 7, tension: 90 }).start();
     bubbleTimers.current.push(setTimeout(() => setTyping(false), TYPING_MS));
     const life = Math.min(10000, (bubble.tone === "error" ? 6000 : 4500) + (bubble.text?.length || 0) * 45);
     bubbleTimers.current.push(setTimeout(() => onCloseRef.current?.(), TYPING_MS + life));
@@ -403,29 +405,29 @@ const FloatingAIButton = memo(function FloatingAIButton({
         startRef.current = { ...posRef.current };
         wake();
         liftedRef.current = false;
-        Animated.spring(scale, { toValue: PRESS_FX ? 0.88 : 1, useNativeDriver: false, friction: 7, tension: 200 }).start(); // lún xuống khi chạm
+        Animated.spring(scale, { toValue: PRESS_FX ? 0.88 : 1, useNativeDriver: true, friction: 7, tension: 200 }).start(); // lún xuống khi chạm
       },
       onPanResponderMove: (_, g) => {
         const b = boundsRef.current;
         if (!liftedRef.current && Math.hypot(g.dx, g.dy) > TAP_SLOP) {
           liftedRef.current = true;
-          Animated.spring(scale, { toValue: PRESS_FX ? 1.1 : 1, useNativeDriver: false, friction: 6 }).start(); // nhấc lên khi kéo
+          Animated.spring(scale, { toValue: PRESS_FX ? 1.1 : 1, useNativeDriver: true, friction: 6 }).start(); // nhấc lên khi kéo
         }
         x.setValue(snapPx(clamp(startRef.current.x + g.dx, b.minX, b.maxX)));
         y.setValue(snapPx(clamp(startRef.current.y + g.dy, b.minY, b.maxY)));
       },
       onPanResponderRelease: (_, g) => {
-        Animated.spring(scale, { toValue: 1, useNativeDriver: false, friction: 4, tension: 160 }).start();
+        Animated.spring(scale, { toValue: 1, useNativeDriver: true, friction: 4, tension: 160 }).start();
         const isTap = Math.hypot(g.dx, g.dy) < TAP_SLOP;
         const origin = { x: posRef.current.x + SIZE / 2, y: posRef.current.y + SIZE / 2 }; // lấy trước khi hít vào mép
         snap();
         if (isTap) {
-          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+          haptic.tap();
           onPressRef.current?.(origin);
         }
       },
       onPanResponderTerminate: () => {
-        Animated.spring(scale, { toValue: 1, useNativeDriver: false, friction: 6 }).start();
+        Animated.spring(scale, { toValue: 1, useNativeDriver: true, friction: 6 }).start();
         snap();
       },
     }),

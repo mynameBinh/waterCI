@@ -36,12 +36,12 @@ const formatSinceDate = (raw) => {
 
 const COUPLE_PLAY_DELAY = 350;
 const COUPLE_BG_SOURCES = {
-  ocean: require("../../assets/background-couple/background-on-sea-blue.png"),
-  pink: require("../../assets/background-couple/background-on-sea-pink.png"),
-  yellow: require("../../assets/background-couple/background-on-sea-yellow.png"),
-  green: require("../../assets/background-couple/background-on-sea-green.png"),
-  purple: require("../../assets/background-couple/background-on-sea-purple.png"),
-  orange: require("../../assets/background-couple/background-on-sea-orange.png"),
+  ocean: require("../../assets/backgrounds/couple/ocean.webp"),
+  pink: require("../../assets/backgrounds/couple/pink.webp"),
+  yellow: require("../../assets/backgrounds/couple/yellow.webp"),
+  green: require("../../assets/backgrounds/couple/green.webp"),
+  purple: require("../../assets/backgrounds/couple/purple.webp"),
+  orange: require("../../assets/backgrounds/couple/orange.webp"),
 };
 const COUPLE_BGS = Object.fromEntries(
   Object.entries(COUPLE_BG_SOURCES).map(([key, source]) => {

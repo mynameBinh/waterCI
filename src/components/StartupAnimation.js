@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Animated, Easing, Image, StyleSheet, View } from "react-native";
 import { useAppLogo } from "../context/aiAgents";
 import { useTheme } from "../context/ThemeContext";
+import { isReduceMotion } from "../hooks/useReduceMotion";
 
 const LOGO_SIZE = 180;
 const RING_SIZE = 200;
@@ -39,11 +40,14 @@ export default function StartupAnimation({ ready = true, onDone }) {
         useNativeDriver: true,
       });
 
-    const anim = Animated.parallel([
-      timing(logoAnim, 650, 150, Easing.out(Easing.cubic)),
-      timing(ring1, 1000, 250, Easing.out(Easing.quad)),
-      timing(ring2, 1000, 550, Easing.out(Easing.quad)),
-    ]);
+    // Giảm chuyển động: logo hiện thẳng, không có sóng lan
+    const anim = isReduceMotion()
+      ? Animated.parallel([timing(logoAnim, 200, 0, Easing.linear)])
+      : Animated.parallel([
+          timing(logoAnim, 650, 150, Easing.out(Easing.cubic)),
+          timing(ring1, 1000, 250, Easing.out(Easing.quad)),
+          timing(ring2, 1000, 550, Easing.out(Easing.quad)),
+        ]);
     anim.start();
     const timer = setTimeout(() => setMinDone(true), MIN_SHOW_MS);
 

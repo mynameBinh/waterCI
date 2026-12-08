@@ -14,6 +14,7 @@ import {
   View,
 } from "react-native";
 import { useTheme } from "../context/ThemeContext";
+import { SkeletonList } from "./shared/Skeleton";
 
 const BASE = "/api/brain";
 const SAMPLE =
@@ -220,7 +221,9 @@ const SkillsSection = memo(function SkillsSection({ apiBase, token, authFetch, e
           >
             {embedded && <View pointerEvents="none" style={[styles.guide, { backgroundColor: colors.border }]} />}
             {loading && skills.length === 0 ? (
-              <ActivityIndicator color={colors.primary} style={{ margin: 14 }} />
+              <View style={{ padding: 8 }}>
+                <SkeletonList rows={2} label="Đang tải kỹ năng" />
+              </View>
             ) : error ? (
               <TouchableOpacity onPress={load}>
                 <Text style={{ color: colors.textMuted, textAlign: "center", padding: 14 }}>

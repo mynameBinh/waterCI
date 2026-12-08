@@ -24,6 +24,7 @@ import Animated, {
 } from "react-native-reanimated";
 import Svg, { Path } from "react-native-svg";
 import { useTheme } from "../context/ThemeContext";
+import AnimatedListItem from "../components/shared/AnimatedListItem";
 import EdgeSwipeModal from "../components/EdgeSwipeModal";
 
 // Màu chủ đạo lấy từ ThemeContext (colors.primary...) nên đổi theo theme màu người dùng chọn.
@@ -836,14 +837,15 @@ function TaskCheckinContent({
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={styles.chipsContent}
           >
-            {tasks.map((t) => (
-              <TaskChip
-                key={t.id}
-                t={t}
-                colors={colors}
-                selected={t.id === task.id}
-                onPress={() => onSelect?.(t.id)}
-              />
+            {tasks.map((t, i) => (
+              <AnimatedListItem key={t.id} index={i}>
+                <TaskChip
+                  t={t}
+                  colors={colors}
+                  selected={t.id === task.id}
+                  onPress={() => onSelect?.(t.id)}
+                />
+              </AnimatedListItem>
             ))}
           </ScrollView>
         </View>

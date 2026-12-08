@@ -2,13 +2,13 @@
   "expo": {
     "name": "Whale Check-In",
     "slug": "MyFirstApp",
-    "version": "2.3.6",
+    "version": "3.5.6",
     "orientation": "portrait",
-    "icon": "./assets/avata/whale-avata/app-whale.png",
+    "icon": "./assets/avatars/whale/app.png",
     "scheme": "myfirstapp",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "icon": "./assets/avata/whale-avata/app-whale.png",
+      "icon": "./assets/avatars/whale/app.png",
       "bundleIdentifier": "com.tbinh.waterCheckIn",
       "deploymentTarget": "16.4",
       "infoPlist": {
@@ -22,7 +22,7 @@
     "android": {
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
-        "foregroundImage": "./assets/avata/whale-avata/app-whale.png"
+        "foregroundImage": "./assets/avatars/whale/app.png"
       },
       "predictiveBackGestureEnabled": false,
       "package": "com.tbinh.waterCheckIn",
@@ -39,7 +39,7 @@
     },
     "web": {
       "output": "static",
-      "favicon": "./assets/avata/whale-avata/app-whale.png"
+      "favicon": "./assets/avatars/whale/app.png"
     },
     "plugins": [
       "expo-router",
@@ -54,11 +54,11 @@
         "expo-splash-screen",
         {
           "backgroundColor": "#f8f7f6",
-          "image": "./assets/splash-text.png",
+          "image": "./assets/splash/splash-text.png",
           "imageWidth": 240,
           "dark": {
             "backgroundColor": "#131214",
-            "image": "./assets/splash-text-dark.png"
+            "image": "./assets/splash/splash-text-dark.png"
           }
         }
       ],
@@ -66,10 +66,10 @@
       [
         "expo-notifications",
         {
-          "icon": "./assets/avata/whale-avata/app-whale.png",
+          "icon": "./assets/avatars/whale/app.png",
           "color": "#0ea5e9",
           "sounds": [
-            "./assets/sound/pouring_water.mp3"
+            "./assets/sounds/pouring_water.mp3"
           ]
         }
       ],
@@ -92,6 +92,7 @@
       "reactCompiler": true
     },
     "extra": {
+      "apiBase": "https://binhhn21-water-check-in-backend.hf.space",
       "router": {},
       "eas": {
         "projectId": "06613424-b540-4661-b9b7-678699885849"

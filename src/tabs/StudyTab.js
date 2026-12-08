@@ -9,6 +9,7 @@
 // Từ vựng: tối đa 2 ngôn ngữ. Thêm ngôn ngữ qua 3 bước: ngôn ngữ -> trình độ theo chuẩn của tiếng đó (CEFR, JLPT, HSK, TOPIK...)
 // -> số từ mỗi ngày (mặc định 10). Mỗi ngôn ngữ có sẵn một bộ từ của NGÀY (AI ra trước 00:00, backend lưu tiến độ).
 // Đúng -> cất vào sổ, 3 ngày sau vào Ôn tập. Sai -> làm lại cuối phiên. Học xong bộ của mọi ngôn ngữ = một điều kiện để chuỗi +1.
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Animated, Easing, Keyboard, StyleSheet, Text, View } from "react-native";
 import { useTheme } from "../context/ThemeContext";
@@ -36,6 +37,14 @@ import {
 import { tap, useReduceMotion, useStudyDay } from "./study/utils";
 import { VocabPanel } from "./study/VocabPanel";
 
+// Dữ liệu ngôn ngữ lần trước (RAM + máy): khung "Hôm nay đã học" có ngay đúng chiều cao lúc mở tab,
+// nên 2 thẻ bên dưới không bị đẩy xuống khi dữ liệu mới về (nguyên nhân 2 nút "giật" lúc mới mở app).
+const LANG_CACHE_KEY = (owner) => `study_langs:${owner}`;
+const langMemCache = new Map();
+// Chờ dữ liệu tối đa chừng này rồi vẫn hiện (mạng chậm / chưa có cache), tránh màn hình trống lâu
+const REVEAL_WAIT_MS = 700;
+const SLIDE = { friction: 9, tension: 60 }; // cùng một lò xo cho khung tiến độ và 2 thẻ -> di chuyển khớp nhau
+
 /* ───────────────────────── TAB ───────────────────────── */
 const StudyTab = memo(function StudyTab({ token, apiBase, authFetch, active = true, bottomPad = 110 }) {
   const { colors, accentKey, isDark } = useTheme();
@@ -62,7 +71,38 @@ const StudyTab = memo(function StudyTab({ token, apiBase, authFetch, active = tr
   const [mode, setMode] = useState(null); // null | "vocab" | "quiz"
   const [shown, setShown] = useState(null); // chế độ đang vẽ trong khung (giữ lại lúc khung đang đóng)
   const [progH, setProgH] = useState(176); // chiều cao thật của khung "Hôm nay đã học" (đo lúc vẽ)
-  const [langInfo, setLangInfo] = useState(null); // /api/study/languages: ghi chú dưới 2 thẻ + chữ mẫu trên thẻ từ
+  const [langInfo, setLangInfoState] = useState(() => langMemCache.get(owner) || null); // /api/study/languages
+  const setLangInfo = useCallback(
+    (d) => {
+      setLangInfoState(d);
+      if (!d || !owner) return;
+      langMemCache.set(owner, d);
+      AsyncStorage.setItem(LANG_CACHE_KEY(owner), JSON.stringify(d)).catch(() => {});
+    },
+    [owner],
+  );
+  // Mở app lần đầu: lấy bản đã lưu trên máy (nhanh hơn mạng nhiều) để dựng đúng bố cục ngay
+  useEffect(() => {
+    if (!owner || langMemCache.has(owner)) return undefined;
+    let live = true;
+    AsyncStorage.getItem(LANG_CACHE_KEY(owner))
+      .then((raw) => {
+        if (!live || !raw) return;
+        const d = JSON.parse(raw);
+        langMemCache.set(owner, d);
+        setLangInfoState((cur) => cur || d);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [owner]);
+  const [progMeasured, setProgMeasured] = useState(false); // đã đo chiều cao thật của khung tiến độ
+  const [waitedEnough, setWaitedEnough] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setWaitedEnough(true), REVEAL_WAIT_MS);
+    return () => clearTimeout(t);
+  }, []);
 
   // Mỗi nút: l/t/w/h/m chạy bằng JS (đổi được kích thước), pulse chạy native.
   const btn = useRef(
@@ -81,6 +121,8 @@ const StudyTab = memo(function StudyTab({ token, apiBase, authFetch, active = tr
     ),
   ).current;
   const frame = useRef(new Animated.Value(0)).current;
+  const progTopAnim = useRef(new Animated.Value(0)).current; // vị trí khung tiến độ, trượt cùng lò xo với 2 thẻ
+  const revealedRef = useRef(false); // đã hiện xong lần đầu: trước đó mọi thay đổi bố cục đặt thẳng, không trượt
   const idle = useRef(new Animated.Value(1)).current; // ghi chú dưới 2 thẻ
   const intro = useRef(new Animated.Value(0)).current;
 
@@ -99,15 +141,25 @@ const StudyTab = memo(function StudyTab({ token, apiBase, authFetch, active = tr
 
   const modeRef = useRef(mode);
   modeRef.current = mode;
+  // Chỉ chạy hiệu ứng hiện ra khi bố cục đã ỔN ĐỊNH: đã đo khung tiến độ và đã có dữ liệu ngôn ngữ (hoặc chờ đủ lâu).
+  // Trước đây hiệu ứng chạy ngay, rồi dữ liệu về làm khung cao lên -> 2 thẻ bị đẩy xuống giữa chừng.
+  const layoutReady = W > 0 && progMeasured && (!!langInfo || waitedEnough);
   useEffect(() => {
-    if (!active) return;
+    if (!active) return undefined;
     if (modeRef.current || reduceMotion) {
       intro.setValue(1);
-      return;
+      revealedRef.current = true;
+      return undefined;
     }
     intro.setValue(0);
-    Animated.spring(intro, { toValue: 1, friction: 7, tension: 60, useNativeDriver: true }).start();
-  }, [active, intro, reduceMotion]);
+    if (!layoutReady) return undefined;
+    revealedRef.current = false;
+    const anim = Animated.spring(intro, { toValue: 1, friction: 8, tension: 70, useNativeDriver: true });
+    anim.start(({ finished }) => {
+      if (finished) revealedRef.current = true;
+    });
+    return () => anim.stop();
+  }, [active, intro, reduceMotion, layoutReady]);
 
   // Đích (vị trí + cỡ + dạng) của mỗi nút theo chế độ
   const target = useCallback(
@@ -125,19 +177,26 @@ const StudyTab = memo(function StudyTab({ token, apiBase, authFetch, active = tr
 
   useEffect(() => {
     if (!W) return;
+    progTopAnim.setValue(progTop);
     ORDER.forEach((k) => {
       const t = target(k, mode);
       ["l", "t", "w", "h", "m"].forEach((p) => btn[k][p].setValue(t[p]));
     });
   }, [W, H]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // khung tiến độ đổi cao (thêm / bớt ngôn ngữ, dữ liệu về) -> 2 thẻ trượt theo
+  // Khung tiến độ đổi cao (thêm / bớt ngôn ngữ, dữ liệu về):
+  //  - chưa hiện xong lần đầu / tab đang ẩn / giảm chuyển động -> đặt thẳng vị trí (người dùng không thấy cảnh xê dịch);
+  //  - đang hiện -> khung và 2 thẻ trượt CÙNG một lò xo nên đi khớp nhau (trước đây khung nhảy, thẻ trượt -> lệch).
   useEffect(() => {
-    if (!W || modeRef.current) return;
+    if (!W) return;
+    const instant = reduceMotion || !revealedRef.current || !active;
+    if (instant) progTopAnim.setValue(progTop);
+    else Animated.spring(progTopAnim, { toValue: progTop, ...SLIDE, useNativeDriver: false }).start();
+    if (modeRef.current) return;
     ORDER.forEach((k) => {
       const t = target(k, null);
-      if (reduceMotion) btn[k].t.setValue(t.t);
-      else Animated.spring(btn[k].t, { toValue: t.t, friction: 9, tension: 60, useNativeDriver: false }).start();
+      if (instant) btn[k].t.setValue(t.t);
+      else Animated.spring(btn[k].t, { toValue: t.t, ...SLIDE, useNativeDriver: false }).start();
     });
   }, [idleTop]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -237,16 +296,14 @@ const StudyTab = memo(function StudyTab({ token, apiBase, authFetch, active = tr
       >
         {W > 0 && (
           <>
+            {/* lớp ngoài (JS): vị trí top; lớp trong (native): hiện ra / ẩn đi — không trộn hai driver trên một View */}
+            <Animated.View pointerEvents={mode ? "none" : "box-none"} style={[styles.progWrap, { top: progTopAnim }]}>
             <Animated.View
-              pointerEvents={mode ? "none" : "box-none"}
-              style={[
-                styles.progWrap,
-                {
-                  top: progTop,
-                  opacity: Animated.multiply(idle, intro),
-                  transform: [{ translateY: Animated.add(intro.interpolate({ inputRange: [0, 1], outputRange: [16, 0] }), idle.interpolate({ inputRange: [0, 1], outputRange: [-24, 0] })) }],
-                },
-              ]}
+              pointerEvents="box-none"
+              style={{
+                opacity: Animated.multiply(idle, intro),
+                transform: [{ translateY: Animated.add(intro.interpolate({ inputRange: [0, 1], outputRange: [16, 0] }), idle.interpolate({ inputRange: [0, 1], outputRange: [-24, 0] })) }],
+              }}
             >
               <TodayProgress
                 langs={langs}
@@ -260,8 +317,10 @@ const StudyTab = memo(function StudyTab({ token, apiBase, authFetch, active = tr
                 onLayout={(e) => {
                   const h = Math.round(e.nativeEvent.layout.height);
                   if (h && h !== progH) setProgH(h);
+                  if (h && !progMeasured) setProgMeasured(true);
                 }}
               />
+            </Animated.View>
             </Animated.View>
 
             {ORDER.map((k) => (

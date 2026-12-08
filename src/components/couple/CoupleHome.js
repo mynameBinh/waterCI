@@ -1,9 +1,9 @@
 // =============================================================================
 // CoupleHome — phần nội dung CUỘN của tab "Cặp đôi" (nằm dưới khung cá CoupleHeart đã ghim cố định):
-//   1. Thẻ tiến độ của cả hai (thanh phát sáng + ảnh đại diện, dùng leftLines của CoupleSheet cho "việc còn lại")[cite: 1]
-//   2. Hai ô ngang hàng:[cite: 1]
-//        • Nhật ký  — "Câu hỏi hôm nay" + câu trả lời của người kia (avatar + bong bóng như đoạn chat). Chạm -> bảng Nhật ký[cite: 1]
-//        • Kỷ niệm  — trái tim to đập nhịp + số ngày bên nhau. Chạm -> bảng Kỷ niệm[cite: 1]
+//   1. Thẻ tiến độ của cả hai (thanh phát sáng + ảnh đại diện, dùng leftLines của CoupleSheet cho "việc còn lại")
+//   2. Hai ô ngang hàng:
+//        • Nhật ký  — "Câu hỏi hôm nay" + câu trả lời của người kia (avatar + bong bóng như đoạn chat). Chạm -> bảng Nhật ký
+//        • Kỷ niệm  — trái tim to đập nhịp + số ngày bên nhau. Chạm -> bảng Kỷ niệm
 //   3. Các bảng BottomSheet cho Nhật ký, Kỷ niệm, và Tuỳ chỉnh (mở từ icon bánh răng trên CoupleTab).
 // =============================================================================
 import { Ionicons } from "@expo/vector-icons";
@@ -25,6 +25,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import EdgeSwipeModal from "../EdgeSwipeModal";
 import { Avatar } from "../Avatar";
+import PressableScale from "../shared/PressableScale";
 import { useTheme } from "../../context/ThemeContext";
 import { DiaryTab, useDiary } from "./CoupleDiary";
 import { BabyFish, FACES_LEFT } from "./CoupleHeart";
@@ -37,7 +38,7 @@ const useAnimatedValue = (initialValue) => {
   return value;
 };
 
-// ── bảng trượt từ dưới lên ──[cite: 1]
+// ── bảng trượt từ dưới lên ──
 const CLOSE_DIST = 90; // kéo xuống quá bấy nhiêu px thì đóng bảng
 const CLOSE_VELOCITY = 0.8; // hoặc vuốt xuống đủ nhanh (px/ms)
 const BottomSheet = ({ visible, onClose, title, colors, children, flushBottom = false }) => {
@@ -121,7 +122,7 @@ const BottomSheet = ({ visible, onClose, title, colors, children, flushBottom = 
   );
 };
 
-// kéo để làm mới cho từng bảng[cite: 1]
+// kéo để làm mới cho từng bảng
 function useSheetRefresh(colors, fn) {
   const [refreshing, setRefreshing] = useState(false);
   const onRefresh = async () => {
@@ -135,7 +136,7 @@ function useSheetRefresh(colors, fn) {
   return <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} colors={[colors.primary]} />;
 }
 
-// ── trái tim to đập nhịp (native driver) ──[cite: 1]
+// ── trái tim to đập nhịp (native driver) ──
 const BeatHeart = memo(function BeatHeart({ color, size = 70 }) {
   const t = useAnimatedValue(0);
   useEffect(() => {
@@ -275,7 +276,7 @@ const ProgressCard = ({ colors, c, avatars }) => {
   );
 };
 
-// ── 2a. ô Nhật ký ──[cite: 1]
+// ── 2a. ô Nhật ký: câu hỏi tối đa 2 dòng, mỗi câu trả lời 1 dòng (đầy đủ khi mở bảng Nhật ký) ──
 const DiaryTile = ({ colors, c, avatars, partnerName, attention, onPress }) => {
   let partnerText = null;
   if (c.question) {
@@ -284,7 +285,7 @@ const DiaryTile = ({ colors, c, avatars, partnerName, attention, onPress }) => {
     else partnerText = "Người ấy chưa trả lời.";
   }
   return (
-    <TouchableOpacity activeOpacity={0.85} onPress={onPress} accessibilityRole="button" accessibilityLabel="Mở nhật ký"
+    <PressableScale onPress={onPress} haptic="tap" scaleTo={0.97} accessibilityRole="button" accessibilityLabel="Mở nhật ký"
       style={[styles.tile, styles.tileDiary, { backgroundColor: colors.card }]}>
       <View style={styles.tileHead}>
         <Ionicons name="book-outline" size={16} color={colors.primary} />
@@ -294,14 +295,14 @@ const DiaryTile = ({ colors, c, avatars, partnerName, attention, onPress }) => {
         <Ionicons name="chevron-forward" size={15} color={colors.textMuted} />
       </View>
       <Text style={[styles.label, { color: colors.textMuted }]}>Câu hỏi hôm nay</Text>
-      <Text style={[styles.question, { color: colors.text }]} numberOfLines={3}>
+      <Text style={[styles.question, { color: colors.text }]} numberOfLines={2} ellipsizeMode="tail">
         {c.question || "Chưa có câu hỏi hôm nay."}
       </Text>
       {!!c.question && !!c.my_answer && (
         <View style={styles.chatRow}>
           <Avatar name="Bạn" size={24} ringColor={colors.primaryBorder} uri={avatars.myUri} source={avatars.myUri ? null : avatars.mySource} />
           <View style={[styles.bubble, { backgroundColor: colors.primarySoft }]}>
-            <Text style={[styles.bubbleText, { color: colors.text }]} numberOfLines={2}>{c.my_answer}</Text>
+            <Text style={[styles.bubbleText, { color: colors.text }]} numberOfLines={1} ellipsizeMode="tail">{c.my_answer}</Text>
           </View>
         </View>
       )}
@@ -309,17 +310,17 @@ const DiaryTile = ({ colors, c, avatars, partnerName, attention, onPress }) => {
         <View style={[styles.chatRow, !!c.my_answer && { marginTop: 6 }]}>
           <Avatar name={partnerName} size={24} ringColor={colors.primaryBorder} source={avatars.partnerSource} />
           <View style={[styles.bubble, { backgroundColor: colors.background }]}>
-            <Text style={[styles.bubbleText, { color: c.partner_answer ? colors.text : colors.textMuted }]} numberOfLines={2}>
+            <Text style={[styles.bubbleText, { color: c.partner_answer ? colors.text : colors.textMuted }]} numberOfLines={1} ellipsizeMode="tail">
               {partnerText}
             </Text>
           </View>
         </View>
       )}
-    </TouchableOpacity>
+    </PressableScale>
   );
 };
 
-// ── 2b. ô Kỷ niệm ──[cite: 1]
+// ── 2b. ô Kỷ niệm ──
 const MemoriesTile = ({ colors, c, attention, onPress }) => {
   const since = c.together_since;
   const pending = c.pending;
@@ -334,7 +335,7 @@ const MemoriesTile = ({ colors, c, attention, onPress }) => {
     small = "Chạm để đặt ngày bên nhau";
   }
   return (
-    <TouchableOpacity activeOpacity={0.85} onPress={onPress} accessibilityRole="button" accessibilityLabel="Mở kỷ niệm"
+    <PressableScale onPress={onPress} haptic="tap" scaleTo={0.97} accessibilityRole="button" accessibilityLabel="Mở kỷ niệm"
       style={[styles.tile, { backgroundColor: colors.card }]}>
       <View style={styles.tileHead}>
         <Ionicons name="ribbon-outline" size={16} color={colors.primary} />
@@ -348,7 +349,7 @@ const MemoriesTile = ({ colors, c, attention, onPress }) => {
         {big != null && <Text style={[styles.bigNum, { color: colors.primaryText }]}>{big}</Text>}
         <Text style={[styles.memSmall, { color: colors.textMuted }]}>{small}</Text>
       </View>
-    </TouchableOpacity>
+    </PressableScale>
   );
 };
 
@@ -356,7 +357,7 @@ const CoupleHome = ({ colors, couple, avatars, settingsOpen, onCloseSettings }) 
   const { c, api } = couple;
   const sheetInsets = useSafeAreaInsets();
   const sheetBottomPad = Math.max(sheetInsets.bottom, 12) + 8; // giống phần đệm đáy mặc định của BottomSheet
-  const [sheet, setSheet] = useState(null); // "diary" | "memories" | null[cite: 1]
+  const [sheet, setSheet] = useState(null); // "diary" | "memories" | null
   const linked = !!c?.linked;
   // Nhật ký tải TRƯỚC ngay khi đã liên kết (không đợi bấm mở bảng) + nhớ trên máy theo tên -> bấm vào là có dữ liệu liền; mở bảng thì làm mới ngầm
   const diary = useDiary(api, linked, avatars?.myName || "");
@@ -365,11 +366,10 @@ const CoupleHome = ({ colors, couple, avatars, settingsOpen, onCloseSettings }) 
     if (sheet === "diary" && linked) reloadDiary();
   }, [sheet]); // eslint-disable-line react-hooks/exhaustive-deps
   const together = useFetch(api, "/api/couple/together", linked && sheet === "memories");
-  const weekly = useFetch(api, "/api/couple/weekly", linked && sheet === "memories");
   const close = () => setSheet(null);
 
   const diaryRefresh = useSheetRefresh(colors, () => Promise.all([couple.reload(), diary.reload()]));
-  const memRefresh = useSheetRefresh(colors, () => Promise.all([couple.reload(), together.reload(), weekly.reload()]));
+  const memRefresh = useSheetRefresh(colors, () => Promise.all([couple.reload(), together.reload()]));
   const setRefresh = useSheetRefresh(colors, () => couple.reload());
 
   const answer = async (text) => {
@@ -395,7 +395,7 @@ const CoupleHome = ({ colors, couple, avatars, settingsOpen, onCloseSettings }) 
           todayInfo={{ question: c.question, my_answer: c.my_answer, partner_answer: c.partner_answer }} onAnswer={answer} answerBusy={couple.busy} answerErr={couple.err} />
       </BottomSheet>
       <BottomSheet visible={sheet === "memories"} onClose={close} title="Kỷ niệm" colors={colors}>
-        <MemoriesTab colors={colors} couple={couple} together={together} weekly={weekly} avatars={avatars} partnerName={partnerName}
+        <MemoriesTab colors={colors} couple={couple} together={together} avatars={avatars} partnerName={partnerName}
           refreshControl={memRefresh} />
       </BottomSheet>
       <BottomSheet visible={!!settingsOpen} onClose={onCloseSettings} title="Tuỳ chỉnh" colors={colors}>

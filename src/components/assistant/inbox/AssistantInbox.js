@@ -12,7 +12,6 @@ export const INBOX_LABEL = {
   nudge: "Nhắc nhẹ",
   special: "Ngày đặc biệt",
   milestone: "Mốc bên nhau",
-  weekly: "Bản tin tuần",
   save: "Gánh chuỗi",
   together: "Ngày bên nhau",
 };

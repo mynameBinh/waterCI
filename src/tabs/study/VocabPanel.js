@@ -49,6 +49,7 @@ import {
   usePendingSync,
   useReduceMotion,
 } from "./utils";
+import { SkeletonList } from "../../components/shared/Skeleton";
 
 const PREFETCH = new Map(); // bộ từ hôm nay đã tải sẵn: key -> { promise, at } (lấy ra là xoá: tiến độ đổi sau mỗi phiên)
 const PREFETCH_TTL = 10 * 60 * 1000;
@@ -339,7 +340,7 @@ function LearnedList({ api, lang, cat, total, colors, onBack }) {
             </Text>
           )
         }
-        ListFooterComponent={loading ? <ActivityIndicator color={A.vocab} style={{ marginVertical: 16 }} /> : null}
+        ListFooterComponent={loading ? <SkeletonList rows={2} label="Đang tải từ vựng" /> : null}
         renderItem={({ item: w }) => {
           const on = open === w.id;
           return (

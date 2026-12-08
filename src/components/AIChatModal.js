@@ -2763,15 +2763,17 @@ const ChatProgressDisclosure = memo(function ChatProgressDisclosure({
 }) {
   const [expanded, setExpanded] = useState(false);
   const [openIds, setOpenIds] = useState({});
-  const [now, setNow] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
+  // Chỉ cần đồng hồ khi còn bước chưa xong (stepVisible phụ thuộc `now`). Tin cũ đã xong hết thì không
+  // đặt interval nữa: trước đây MỖI tin AI trong danh sách tự render lại mỗi giây, chat càng dài càng nặng.
+  const ticking =
+    !!active || (Array.isArray(steps) && steps.some((st) => st && st.status !== "done"));
   useEffect(() => {
-    const initialTimer = setTimeout(() => setNow(Date.now()), 0);
+    if (!ticking) return undefined;
+    setNow(Date.now());
     const interval = setInterval(() => setNow(Date.now()), 1000);
-    return () => {
-      clearTimeout(initialTimer);
-      clearInterval(interval);
-    };
-  }, []);
+    return () => clearInterval(interval);
+  }, [ticking]);
   const visible = (Array.isArray(steps) ? steps : []).filter((st) =>
     stepVisible(st, now),
   );

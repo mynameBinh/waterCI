@@ -1,26 +1,19 @@
 // =============================================================================
 // CoupleMemories — tab "Kỷ niệm": ngày bên nhau (đề xuất -> người kia xác nhận), các mốc (đã đạt / đếm ngược, chúc mừng khi
-// vừa đạt), chuỗi chung + "gánh chuỗi" và bản tin tuần do AI viết.
+// vừa đạt), chuỗi chung + "gánh chuỗi".
 //   useFetch(api, path, enabled): tải một endpoint GET, giữ dữ liệu cũ khi tải lại lỗi.
 //   MemoriesTab: giao diện. Mọi hành động đi qua couple.run (đặt busy / báo lỗi / tải lại trạng thái).
 // =============================================================================
 import { Ionicons } from "@expo/vector-icons";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import * as Haptics from "expo-haptics";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Animated, Easing, ScrollView, StyleSheet, Text, TouchableOpacity, TouchableWithoutFeedback, View } from "react-native";
 import { Btn, Input } from "../shared/FormControls";
-import { Skeleton } from "./CoupleDiary";
 import FlameStreak from "./FlameStreak";
+import { haptic } from "../../utils/feedback";
 
-const buzz = (kind) => {
-  try {
-    if (kind === "ok") Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    else Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-  } catch {
-    /* thiết bị không hỗ trợ rung */
-  }
-};
+// rung dùng chung (utils/feedback): "ok" = hoàn tất, còn lại = chạm nhẹ
+const buzz = (kind) => (kind === "ok" ? haptic.success() : haptic.tap());
 
 export const fmtDate = (iso) => {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || "");
@@ -210,21 +203,19 @@ const NextMilestone = ({ colors, m }) => {
   );
 };
 
-export const MemoriesTab = ({ colors, couple, together, weekly, avatars = {}, partnerName, refreshControl }) => {
+export const MemoriesTab = ({ colors, couple, together, avatars = {}, partnerName, refreshControl }) => {
   const { c, api, busy, err, run } = couple;
   const [editing, setEditing] = useState(false);
-  const [showPrev, setShowPrev] = useState(false);
   const [cele, setCele] = useState(null);
   const t = together.data;
   const pending = c.pending;
   const since = c.together_since;
-  const settings = c.settings || { streak_enabled: true, milestone_enabled: true, weekly_enabled: true };
+  const settings = c.settings || { streak_enabled: true, milestone_enabled: true };
 
   const act = async (fn, ok) => {
     const done = await run(fn);
     if (done) {
       together.reload();
-      weekly.reload();
       if (ok) buzz("ok");
     }
     return done;
@@ -265,7 +256,6 @@ export const MemoriesTab = ({ colors, couple, together, weekly, avatars = {}, pa
 
   const setSetting = (patch) => act(() => api("/api/couple/settings", { method: "PUT", body: JSON.stringify(patch) }));
 
-  const w = weekly.data;
   const rescue = c.rescue;
 
   return (
@@ -377,43 +367,6 @@ export const MemoriesTab = ({ colors, couple, together, weekly, avatars = {}, pa
           )}
         </Panel>
 
-        {/* ── bản tin tuần ── */}
-        <Panel colors={colors} title="Bản tin tuần này" icon="newspaper-outline">
-          {!w ? (
-            weekly.failed ? (
-              <TouchableOpacity onPress={weekly.reload} accessibilityRole="button" accessibilityLabel="Thử tải lại bản tin tuần">
-                <Text style={[styles.msg, { color: colors.textMuted }]}>Chưa tải được bản tin. Chạm để thử lại.</Text>
-              </TouchableOpacity>
-            ) : <Skeleton colors={colors} />
-          ) : !w.enabled ? (
-            <View>
-              <Text style={[styles.msg, { color: colors.textMuted }]}>Bản tin tuần đang tắt.</Text>
-              <Btn colors={colors} ghost label="Bật bản tin tuần" busy={busy} style={styles.fullBtn} onPress={() => setSetting({ weekly_enabled: true })} />
-            </View>
-          ) : w.current ? (
-            <View>
-              <Text style={[styles.hint, { color: colors.textMuted }]}>{w.current.label}</Text>
-              <Text style={[styles.msg, { color: colors.text, marginTop: 4 }]}>{w.current.content}</Text>
-            </View>
-          ) : (
-            <Text style={[styles.msg, { color: colors.textMuted }]}>Bản tin tuần sẽ đến vào tối Chủ nhật.</Text>
-          )}
-          {!!w?.previous?.length && (
-            <View style={{ marginTop: 10 }}>
-              <TouchableOpacity onPress={() => setShowPrev((v) => !v)} hitSlop={8} accessibilityRole="button"
-                accessibilityLabel="Xem các tuần trước" accessibilityState={{ expanded: showPrev }}>
-                <Text style={[styles.link, { color: colors.primaryText }]}>{showPrev ? "Ẩn các tuần trước" : `Xem các tuần trước (${w.previous.length})`}</Text>
-              </TouchableOpacity>
-              {showPrev && w.previous.map((p) => (
-                <View key={p.week} style={[styles.prev, { borderColor: colors.border }]}>
-                  <Text style={[styles.hint, { color: colors.textMuted }]}>{p.label}</Text>
-                  <Text style={[styles.msg, { color: colors.text, marginTop: 2 }]}>{p.content}</Text>
-                </View>
-              ))}
-            </View>
-          )}
-        </Panel>
-
         {!!err && <Text style={[styles.msg, { color: "#d64545", marginTop: 4 }]}>{err}</Text>}
       </ScrollView>
       {!!cele && <Celebration colors={colors} text={cele} onDone={() => setCele(null)} />}
@@ -442,7 +395,6 @@ const styles = StyleSheet.create({
   nextLeft: { fontSize: 14, fontWeight: "800" },
   streakRow: { flexDirection: "row", alignItems: "center" },
   rescue: { borderWidth: 1, borderRadius: 12, padding: 12, marginTop: 12 },
-  prev: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 10, marginTop: 10 },
   celebrate: { ...StyleSheet.absoluteFillObject, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(0,0,0,0.18)", zIndex: 10 },
   celebrateCard: { borderWidth: 1.5, borderRadius: 18, paddingVertical: 16, paddingHorizontal: 20, maxWidth: "86%", gap: 6 },
   celebrateTitle: { fontSize: 18, fontWeight: "800", textAlign: "center" },

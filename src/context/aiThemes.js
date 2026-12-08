@@ -7,12 +7,12 @@ export const AI_THEMES = {
     scale: 1, // phóng ảnh khi hiển thị (1 = giữ nguyên)
     // rounded: true (mặc định) -> giữ bo tròn như style gốc
     images: {
-      ocean: require("../../assets/avata/ai-avata/ai-avata-xanhduong.png"),
-      pink: require("../../assets/avata/ai-avata/ai-avata-hong.png"),
-      yellow: require("../../assets/avata/ai-avata/ai-avata-vang.png"),
-      orange: require("../../assets/avata/ai-avata/ai-avata-cam.png"),
-      purple: require("../../assets/avata/ai-avata/ai-avata-tim.png"),
-      green: require("../../assets/avata/ai-avata/ai-avata-xanhla.png"),
+      ocean: require("../../assets/avatars/ai/ocean.png"),
+      pink: require("../../assets/avatars/ai/pink.png"),
+      yellow: require("../../assets/avatars/ai/yellow.png"),
+      orange: require("../../assets/avatars/ai/orange.png"),
+      purple: require("../../assets/avatars/ai/purple.png"),
+      green: require("../../assets/avatars/ai/green.png"),
     },
   },
   "whale-avata": {
@@ -24,21 +24,21 @@ export const AI_THEMES = {
     // Ảnh nền màn hình trống: 1 ảnh duy nhất, hoặc map theo accent (ocean / pink / yellow / orange / purple / green).
     // Thiếu màu -> ocean -> ảnh đầu tiên. Theme không có background -> dùng avatar.
     background: {
-      ocean: require("../../assets/avata/whale-avata/whale-background-blue.png"),
-      pink: require("../../assets/avata/whale-avata/whale-background-pink.png"),
-      yellow: require("../../assets/avata/whale-avata/whale-background-yellow.png"),
-      orange: require("../../assets/avata/whale-avata/whale-background-orange.png"),
-      purple: require("../../assets/avata/whale-avata/whale-background-purple.png"),
-      green: require("../../assets/avata/whale-avata/whale-background-green.png"),
+      ocean: require("../../assets/backgrounds/whale/ocean.webp"),
+      pink: require("../../assets/backgrounds/whale/pink.webp"),
+      yellow: require("../../assets/backgrounds/whale/yellow.webp"),
+      orange: require("../../assets/backgrounds/whale/orange.webp"),
+      purple: require("../../assets/backgrounds/whale/purple.webp"),
+      green: require("../../assets/backgrounds/whale/green.webp"),
     },
     images: {
       // mới có 1 ảnh -> mọi màu đều dùng ảnh này (fallback)
-      ocean: require("../../assets/avata/whale-avata/blue-whale.png"),
-      pink: require("../../assets/avata/whale-avata/pink-whale.png"),
-      yellow: require("../../assets/avata/whale-avata/yelow-whale.png"),
-      orange: require("../../assets/avata/whale-avata/orange-whale.png"),
-      purple: require("../../assets/avata/whale-avata/purple-whale.png"),
-      green: require("../../assets/avata/whale-avata/green-whale.png"),
+      ocean: require("../../assets/avatars/whale/ocean.png"),
+      pink: require("../../assets/avatars/whale/pink.png"),
+      yellow: require("../../assets/avatars/whale/yellow.png"),
+      orange: require("../../assets/avatars/whale/orange.png"),
+      purple: require("../../assets/avatars/whale/purple.png"),
+      green: require("../../assets/avatars/whale/green.png"),
     },
   },
   // Sau này thêm theme mới: copy 1 khối ở trên, đổi key / label / scale / đường dẫn ảnh.

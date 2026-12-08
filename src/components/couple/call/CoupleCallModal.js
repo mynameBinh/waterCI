@@ -1,7 +1,7 @@
 // =============================================================================
 // CoupleCallModal — màn hình cuộc gọi cặp đôi, cùng phong cách CoupleHeart:
 //   hai con cá nhìn vào nhau trên đường nhịp tim (màu chuyển từ theme của BẠN sang theme của NGƯỜI ẤY), tim giữa đập theo nhịp.
-//   Nền = ảnh assets/background-call/*.png (không còn sóng nước).
+//   Nền = ảnh assets/backgrounds/call/*.webp (không còn sóng nước).
 //   • Đổ chuông / đang gọi : cá ở xa nhau, tim đập, bong bóng nổi.
 //   • Kết nối              : hai cá bơi lại gần tim.
 //   • Đang nói             : cá sát tim, tim "bùm" một lần + tia sáng, rồi ĐỨNG YÊN sau ACTIVE_ANIM_MS (chỉ còn chữ mm:ss nhảy).
@@ -33,9 +33,9 @@ import { buildWave } from "../CoupleHeartCatalog";
 const DEV_PREVIEW = __DEV__;
 const RED = "#ff453a";
 // Ảnh nền cuộc gọi. Metro cần đường dẫn tĩnh: thêm màu khác thì thêm dòng (vd pink: require(".../pink.png")). Thiếu màu -> dùng ocean.
-// Đường dẫn tính từ file này tới <project>/assets/background-call/.
+// Đường dẫn tính từ file này tới <project>/assets/backgrounds/call/.
 const CALL_BG = {
-  ocean: require("../../../../assets/background-call/blue.png"),
+  ocean: require("../../../../assets/backgrounds/call/ocean.webp"),
 };
 const FG = "#ffffff"; // chữ trên ảnh nền (nếu ảnh nền sáng thì đổi sang màu tối)
 const FG_MUTED = "rgba(255,255,255,0.82)";

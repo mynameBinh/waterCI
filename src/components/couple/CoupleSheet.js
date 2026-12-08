@@ -297,17 +297,15 @@ export const CoupleSheetBody = ({ colors, couple, avatars = {} }) => {
   // Dữ liệu của từng tab chỉ tải khi mở tab đó; giữ lại khi chuyển qua lại
   const diary = useDiary(couple.api, linked && tab === "diary");
   const together = useFetch(couple.api, "/api/couple/together", linked && tab === "memories");
-  const weekly = useFetch(couple.api, "/api/couple/weekly", linked && tab === "memories");
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
     try {
-      await Promise.all([reload(), tab === "diary" ? diary.reload() : null, tab === "memories" ? together.reload() : null,
-        tab === "memories" ? weekly.reload() : null]);
+      await Promise.all([reload(), tab === "diary" ? diary.reload() : null, tab === "memories" ? together.reload() : null]);
     } finally {
       setRefreshing(false);
     }
-  }, [reload, tab, diary.reload, together.reload, weekly.reload]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [reload, tab, diary.reload, together.reload]); // eslint-disable-line react-hooks/exhaustive-deps
   const refreshControl = <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} colors={[colors.primary]} />;
 
   // Chưa có dữ liệu: đang tải (khung xương) hoặc lỗi (nút thử lại)
@@ -364,7 +362,7 @@ export const CoupleSheetBody = ({ colors, couple, avatars = {} }) => {
             todayInfo={{ question: c.question, my_answer: c.my_answer, partner_answer: c.partner_answer }} onAnswer={answer} answerBusy={couple.busy} answerErr={couple.err} />
         )}
         {tab === "memories" && (
-          <MemoriesTab colors={colors} couple={couple} together={together} weekly={weekly} avatars={avatars} partnerName={c.partner_username}
+          <MemoriesTab colors={colors} couple={couple} together={together} avatars={avatars} partnerName={c.partner_username}
             refreshControl={refreshControl} />
         )}
         {tab === "settings" && (

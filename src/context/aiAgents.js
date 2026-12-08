@@ -63,7 +63,7 @@ export const AGENT_META = {
   "whale-avata": {
     name: "Tiểu Ngư",
     // ▶ APP-IMAGE: ocean dùng app-whale.png, các màu khác dùng ảnh cá voi theo màu
-    appImage: { ...AI_THEMES["whale-avata"].images, ocean: require("../../assets/avata/whale-avata/app-whale.png") },
+    appImage: { ...AI_THEMES["whale-avata"].images, ocean: require("../../assets/avatars/whale/app.png") },
     appIcon: "Whale", // id icon phụ — khớp AGENT_ICONS trong app.config.js
     content: {
       emptyTitle: "Tiểu Ngư đây 🐳",

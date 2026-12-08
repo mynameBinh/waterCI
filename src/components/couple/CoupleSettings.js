@@ -1,6 +1,6 @@
 // =============================================================================
 // CoupleSettings — tab "Tuỳ chỉnh": nhịp tim (kiểu sóng / màu, mở sẵn hết, xem trước trực tiếp), chia sẻ,
-// công tắc tính năng (chuỗi chung / thông báo mốc / bản tin tuần), huỷ liên kết.
+// công tắc tính năng (chuỗi chung / thông báo mốc), huỷ liên kết.
 // Lựa chọn nhịp tim: server là nguồn đúng (PUT /api/couple/heart), AsyncStorage (key theo username) chỉ là bản nhớ đệm.
 // Khung quanh cá đã bỏ: các trường `frame` / `share` của lựa chọn cũ được giữ nguyên khi lưu, không còn hiện trong giao diện.
 // =============================================================================
@@ -51,7 +51,7 @@ const Group = ({ colors, title, items, value, onPick, accent }) => (
 
 export const SettingsTab = ({ colors, couple, heart, saveHeart, partnerName, refreshControl }) => {
   const { c, api, busy, err, run, setShareProgress, unlink } = couple;
-  const settings = c.settings || { streak_enabled: true, milestone_enabled: true, weekly_enabled: true };
+  const settings = c.settings || { streak_enabled: true, milestone_enabled: true };
   const [draft, setDraft] = useState(heart || DEFAULT_HEART);
   const [demo, setDemo] = useState(false);
   useEffect(() => setDraft(heart || DEFAULT_HEART), [heart?.wave, heart?.color]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -99,8 +99,6 @@ export const SettingsTab = ({ colors, couple, heart, saveHeart, partnerName, ref
           value={settings.streak_enabled} onValueChange={(v) => setting({ streak_enabled: v })} disabled={busy} />
         <Row colors={colors} label="Nhắc các mốc bên nhau" hint="Báo trước 1 ngày và đúng hôm đó."
           value={settings.milestone_enabled} onValueChange={(v) => setting({ milestone_enabled: v })} disabled={busy} />
-        <Row colors={colors} label="Bản tin tuần" hint="Một đoạn ngắn ấm áp vào tối Chủ nhật."
-          value={settings.weekly_enabled} onValueChange={(v) => setting({ weekly_enabled: v })} disabled={busy} />
       </View>
 
       <TouchableOpacity onPress={confirmUnlink} hitSlop={8} style={styles.unlink} accessibilityRole="button" accessibilityLabel="Huỷ liên kết">

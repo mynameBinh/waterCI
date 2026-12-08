@@ -6,11 +6,12 @@ import {
   Platform,
   StyleSheet,
   Text,
-  TouchableOpacity,
   View,
 } from "react-native";
 import { useTheme } from "../context/ThemeContext";
 import ButtonDecoration from "./ButtonDecoration";
+import PressableScale from "./shared/PressableScale";
+import { useReduceMotion } from "../hooks/useReduceMotion";
 
 // iOS giữ nguyên 148, Android thu nhỏ xuống 106
 const BTN_SIZE = Platform.OS === "android" ? 130 : 148;
@@ -32,9 +33,10 @@ const MainActionButtonComponent = memo(function MainActionButtonComponent({
   const borderCol = disabled ? colors.border : colors.primaryPale;
   const pulseAnim = useRef(new Animated.Value(1)).current;
   const opacityAnim = useRef(new Animated.Value(0.6)).current;
+  const reduce = useReduceMotion();
 
   useEffect(() => {
-    if (disabled) return;
+    if (disabled || reduce) return; // giảm chuyển động: bỏ vòng sóng lan liên tục
 
     pulseAnim.setValue(1);
     opacityAnim.setValue(0.6);
@@ -55,14 +57,14 @@ const MainActionButtonComponent = memo(function MainActionButtonComponent({
     );
     animation.start();
     return () => animation.stop();
-  }, [disabled, pulseAnim, opacityAnim]);
+  }, [disabled, reduce, pulseAnim, opacityAnim]);
 
   return (
     <View style={[styles.wrapper, { marginVertical: MARGIN_VERTICAL }]}>
       <View
         style={[styles.btnContainer, { width: BTN_SIZE, height: BTN_SIZE }]}
       >
-        {!disabled && (
+        {!disabled && !reduce && (
           <Animated.View
             style={[
               styles.pulseRing,
@@ -84,10 +86,12 @@ const MainActionButtonComponent = memo(function MainActionButtonComponent({
           disabled={disabled}
         />
 
-        <TouchableOpacity
-          activeOpacity={1}
+        <PressableScale
           onPress={onOpen}
           disabled={disabled}
+          haptic="press"
+          scaleTo={0.92}
+          accessibilityLabel="Chụp ảnh uống nước"
           style={[styles.btnShadow, { shadowColor: colors.primary }]}
         >
           <LinearGradient
@@ -103,7 +107,7 @@ const MainActionButtonComponent = memo(function MainActionButtonComponent({
             ]}
           >
             <Image
-              source={require("../../assets/camera.png")}
+              source={require("../../assets/icons/camera.png")}
               style={[
                 styles.iconImage,
                 { width: ICON_SIZE, height: ICON_SIZE },
@@ -112,7 +116,7 @@ const MainActionButtonComponent = memo(function MainActionButtonComponent({
               resizeMode="contain"
             />
           </LinearGradient>
-        </TouchableOpacity>
+        </PressableScale>
       </View>
 
       <Text

@@ -24,6 +24,7 @@ import { getAiAvatar, getAiAvatarStyle } from "../../context/aiThemes";
 import { useTheme } from "../../context/ThemeContext";
 import { buildWave } from "./CoupleHeartCatalog";
 import FlameStreak, { FLAME } from "./FlameStreak";
+import { motionLoop } from "../../utils/motion"; // vòng lặp tự dừng khi bật "Giảm chuyển động"
 
 const AnimatedPath = Animated.createAnimatedComponent(Path);
 const useAnimatedValue = (initialValue) => {
@@ -82,14 +83,14 @@ const BABY_SINK = 21; // hạ đáy vùng bơi thêm bấy nhiêu px so với đ
 const BABY_DETAIL_OP = 0.4; // ảnh gốc (xanh) phủ mờ lên trên con cá đã nhuộm chỉ để giữ chi tiết mắt/viền/đốm sáng (không phải một lớp màu); 0 = mảng màu phẳng, tăng thì ngả xanh hơn
 // 6 loại "cá con"; thứ tự và tần suất xuất hiện theo chuỗi do BABY_CYCLE (bên dưới) quyết định.
 //   floor: true = bò sát đáy; crawl: hệ số tốc độ (nhỏ = chậm); facesLeft: ảnh gốc đang quay đầu sang TRÁI (sai hướng thì đổi true/false)
-// Metro bắt buộc require tĩnh nên đường dẫn viết thẳng từng dòng. Đường dẫn tính từ file này tới <project>/assets/couple_kids/ — chỉnh số "../" cho đúng thư mục của bạn.
+// Metro bắt buộc require tĩnh nên đường dẫn viết thẳng từng dòng. Đường dẫn tính từ file này tới <project>/assets/couple-kids/ — chỉnh số "../" cho đúng thư mục của bạn.
 const BABY_KINDS = [
-  { key: "ca_heo", src: require("../../../assets/couple_kids/ca_heo.png"), floor: false, crawl: 1, facesLeft: false },
-  { key: "ca_ngua", src: require("../../../assets/couple_kids/ca_ngua.png"), floor: true, crawl: 0.8, facesLeft: true },
-  { key: "muc", src: require("../../../assets/couple_kids/muc.png"), floor: false, crawl: 1, facesLeft: true },
-  { key: "rua", src: require("../../../assets/couple_kids/rua.png"), floor: true, crawl: 0.9, facesLeft: false },
-  { key: "sao_bien", src: require("../../../assets/couple_kids/sao_bien.png"), floor: true, crawl: 0.35, facesLeft: true },
-  { key: "ca_voi", src: require("../../../assets/couple_kids/ca_voi.png"), floor: false, crawl: 1, facesLeft: true },
+  { key: "ca_heo", src: require("../../../assets/couple-kids/ca-heo.webp"), floor: false, crawl: 1, facesLeft: false },
+  { key: "ca_ngua", src: require("../../../assets/couple-kids/ca-ngua.webp"), floor: true, crawl: 0.8, facesLeft: true },
+  { key: "muc", src: require("../../../assets/couple-kids/muc.webp"), floor: false, crawl: 1, facesLeft: true },
+  { key: "rua", src: require("../../../assets/couple-kids/rua.webp"), floor: true, crawl: 0.9, facesLeft: false },
+  { key: "sao_bien", src: require("../../../assets/couple-kids/sao-bien.webp"), floor: true, crawl: 0.35, facesLeft: true },
+  { key: "ca_voi", src: require("../../../assets/couple-kids/ca-voi.webp"), floor: false, crawl: 1, facesLeft: true },
 ];
 // Thứ tự lặp lại theo chuỗi: con thứ i dùng BABY_CYCLE[i % độ dài]. Vòng 20 con: cá voi 7 con (35%), heo/ngựa/mực mỗi loại 3 con (15%), rùa/sao biển mỗi loại 2 con (10%).
 // Muốn đổi tỉ lệ thì thêm/bớt "ca_voi" (hoặc loài khác) trong mảng; cá voi đã được rải đều để không dồn cụm.
@@ -210,7 +211,7 @@ const Water = memo(function Water({ w, amp, period, phase = 0, base, height, col
   const t = useAnimatedValue(0);
   useEffect(() => {
     if (!live) return undefined;
-    const run = Animated.loop(Animated.timing(t, { toValue: 1, duration: dur, easing: Easing.linear, useNativeDriver: true }));
+    const run = motionLoop(Animated.timing(t, { toValue: 1, duration: dur, easing: Easing.linear, useNativeDriver: true }));
     run.start();
     return () => run.stop();
   }, [live, dur, t]);
@@ -241,7 +242,7 @@ const Particle = memo(function Particle({ live, x, y, dx, dy, size, dur, delay, 
     v.setValue(0);
     const run = Animated.sequence([
       Animated.delay(delay),
-      Animated.loop(Animated.timing(v, { toValue: 1, duration: dur, easing: ring ? Easing.linear : Easing.out(Easing.quad), useNativeDriver: true })),
+      motionLoop(Animated.timing(v, { toValue: 1, duration: dur, easing: ring ? Easing.linear : Easing.out(Easing.quad), useNativeDriver: true })),
     ]);
     run.start();
     return () => run.stop();
@@ -269,7 +270,7 @@ const KissHeart = memo(function KissHeart({ x, y, dx, dy, size, dur, delay, colo
   useEffect(() => {
     const run = Animated.sequence([
       Animated.delay(delay),
-      Animated.loop(Animated.timing(v, { toValue: 1, duration: dur, easing: Easing.out(Easing.quad), useNativeDriver: true })),
+      motionLoop(Animated.timing(v, { toValue: 1, duration: dur, easing: Easing.out(Easing.quad), useNativeDriver: true })),
     ]);
     run.start();
     return () => run.stop();
@@ -326,7 +327,7 @@ const Baby = memo(function Baby({ x, y, size, fromX, fromY, delay, phase, wander
   }, [wander, lite, motion, floor, crawl, x, y, minX, maxX, minY, maxY, seed]);
   useEffect(() => {
     const swim = legs.length
-      ? Animated.loop(Animated.sequence(legs.flatMap((l) => [
+      ? motionLoop(Animated.sequence(legs.flatMap((l) => [
           Animated.parallel([
             Animated.timing(px, { toValue: l.dx, duration: l.dur, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
             Animated.timing(py, { toValue: l.dy, duration: l.dur, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
@@ -342,7 +343,7 @@ const Baby = memo(function Baby({ x, y, size, fromX, fromY, delay, phase, wander
       ]),
       ...(swim ? [swim] : []),
     ]);
-    const b = lite ? null : Animated.loop(Animated.sequence([
+    const b = lite ? null : motionLoop(Animated.sequence([
       Animated.timing(bob, { toValue: 1, duration: 1100 + phase * 600, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
       Animated.timing(bob, { toValue: 0, duration: 1100 + phase * 600, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
     ]));
@@ -380,7 +381,7 @@ const Twinkle = memo(function Twinkle({ x, y, size, dur, delay, color }) {
   useEffect(() => {
     const run = Animated.sequence([
       Animated.delay(delay),
-      Animated.loop(Animated.sequence([
+      motionLoop(Animated.sequence([
         Animated.timing(v, { toValue: 1, duration: dur, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
         Animated.delay(dur * 0.5),
         Animated.timing(v, { toValue: 0, duration: 0, useNativeDriver: true }),
@@ -587,7 +588,7 @@ const CoupleHeart = memo(function CoupleHeart({
   useEffect(() => {
     if (!live) return undefined;
     beatT.setValue(0);
-    const loop = Animated.loop(Animated.timing(beatT, { toValue: 1, duration: 60000 / cfg.bpm, easing: Easing.linear, useNativeDriver: true }));
+    const loop = motionLoop(Animated.timing(beatT, { toValue: 1, duration: 60000 / cfg.bpm, easing: Easing.linear, useNativeDriver: true }));
     loop.start();
     return () => loop.stop();
   }, [cfg.bpm, live, beatT]);
@@ -596,7 +597,7 @@ const CoupleHeart = memo(function CoupleHeart({
   useEffect(() => {
     if (!live) return undefined;
     const mk = (v) =>
-      Animated.loop(
+      motionLoop(
         Animated.sequence([
           Animated.timing(v, { toValue: 1, duration: 1300, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
           Animated.timing(v, { toValue: 0, duration: 1300, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
@@ -638,7 +639,7 @@ const CoupleHeart = memo(function CoupleHeart({
   useEffect(() => {
     if (!live || !cfg.amp) return undefined;
     travel.setValue(0);
-    const run = Animated.loop(Animated.timing(travel, { toValue: 1, duration: (60000 / cfg.bpm) * 2, easing: Easing.linear, useNativeDriver: false }));
+    const run = motionLoop(Animated.timing(travel, { toValue: 1, duration: (60000 / cfg.bpm) * 2, easing: Easing.linear, useNativeDriver: false }));
     run.start();
     return () => run.stop();
   }, [cfg.bpm, cfg.amp, live, travel]);
@@ -750,7 +751,7 @@ const CoupleHeart = memo(function CoupleHeart({
   useEffect(() => {
     if (!showFlame) return undefined;
     flick.setValue(0);
-    const loop = Animated.loop(Animated.timing(flick, { toValue: 1, duration: 1800, easing: Easing.linear, useNativeDriver: true }));
+    const loop = motionLoop(Animated.timing(flick, { toValue: 1, duration: 1800, easing: Easing.linear, useNativeDriver: true }));
     loop.start();
     return () => loop.stop();
   }, [showFlame, flick]);
