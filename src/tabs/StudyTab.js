@@ -1861,7 +1861,7 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey, day, tick
         onComplete={session.kind !== "review" ? onPlayComplete : undefined}
         renderNote={(w, correct) =>
           correct ? (
-            // Đúng: Hán Việt / gốc từ -> Phiên âm -> Dịch -> ví dụ kèm phiên âm và tiếng Việt
+            // Đúng: Hán Việt / gốc từ -> Phiên âm -> Dịch -> (Trung / Nhật) bộ thủ, cấu tạo -> ví dụ kèm phiên âm và tiếng Việt
             <>
               {!!w.origin && (
                 <InfoRow label={originLabel(session.lang.language)} color={colors.text} labelColor={colors.textMuted}>
@@ -1876,6 +1876,9 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey, day, tick
               <InfoRow label="Dịch" color={colors.text} labelColor={colors.textMuted} big>
                 {w.meaning}
               </InfoRow>
+              {GLYPH_LANGS.includes(session.lang.language) && w.glyphs?.length > 0 && (
+                <GlyphHints glyphs={w.glyphs} colors={colors} accent={A.vocabPaper} />
+              )}
               {!!w.example && (
                 <View style={[styles.example, { borderColor: colors.border }]}>
                   <Text style={[styles.exampleText, { color: colors.text }]}>{w.example}</Text>
