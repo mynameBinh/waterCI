@@ -255,6 +255,7 @@ const styles = StyleSheet.create({
   playHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 8, gap: 12 },
   playTitle: { flex: 1, fontSize: 13.5, fontWeight: "600" },
   stopText: { fontSize: 14, fontWeight: "700" },
+  soundToggle: { paddingHorizontal: 2 },
   progressRow: { flexDirection: "row", gap: 3, marginBottom: 16 },
   progressSeg: { flex: 1, height: 4, borderRadius: 2 },
   flashcard: { marginTop: 6 },

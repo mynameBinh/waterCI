@@ -79,6 +79,36 @@ const stopSpeak = () => {
   Speech.stop().catch?.(() => {});
 };
 
+// Tuỳ chọn "tự đọc từ mới" (mặc định bật), nhớ trên máy; mọi nơi dùng hook cùng cập nhật khi bật / tắt
+const AUTO_SPEAK_KEY = "study.autoSpeak.v1";
+let autoSpeakOn = true;
+let autoSpeakLoad = null;
+const autoSpeakSubs = new Set();
+const loadAutoSpeak = () =>
+  (autoSpeakLoad ||= AsyncStorage.getItem(AUTO_SPEAK_KEY)
+    .then((v) => {
+      autoSpeakOn = v !== "0";
+    })
+    .catch(() => {}));
+function useAutoSpeak() {
+  const [on, setOn] = useState(autoSpeakOn);
+  useEffect(() => {
+    autoSpeakSubs.add(setOn);
+    loadAutoSpeak().then(() => setOn(autoSpeakOn));
+    return () => {
+      autoSpeakSubs.delete(setOn);
+    };
+  }, []);
+  const set = useCallback((v) => {
+    autoSpeakOn = !!v;
+    AsyncStorage.setItem(AUTO_SPEAK_KEY, v ? "1" : "0").catch(() => {});
+    autoSpeakSubs.forEach((f) => f(autoSpeakOn));
+    if (!v) stopSpeak(); // tắt là im ngay
+  }, []);
+  return [on, set];
+}
+const autoSpeakReady = () => loadAutoSpeak().then(() => autoSpeakOn); // đọc tuỳ chọn đã lưu trước khi tự đọc lần đầu
+
 // ── Câu trả lời gửi lỗi vì mất mạng: lưu trên máy (theo tài khoản), có mạng thì gửi lại ──
 const NET_ERR = /network|fetch|timed? ?out|abort/i;
 const PENDING_TTL = 3 * 86400000; // quá 3 ngày thì bỏ
@@ -171,4 +201,4 @@ const levelText = (cat, key) => {
   return label.toUpperCase().startsWith(cat.scale.toUpperCase()) ? label : `${cat.scale} ${label}`;
 };
 
-export { fixAnswer, fmtOrigin, GLYPH_LANGS, glyphsOf, levelText, localDay, meaningHint, NET_ERR, originLabel, speak, stopSpeak, tap, usePendingSync, useReduceMotion, useStudyDay };
+export { fixAnswer, fmtOrigin, GLYPH_LANGS, glyphsOf, levelText, localDay, meaningHint, NET_ERR, originLabel, autoSpeakReady, speak, stopSpeak, tap, useAutoSpeak, usePendingSync, useReduceMotion, useStudyDay };

@@ -165,7 +165,7 @@ function FitBox({ children }) {
 // onAnswer(item, correct, round): round 0 = lượt đầu. renderPrompt(item) vẽ phần đề. renderNote(item, correct, picked) -> chữ dưới đáp án.
 // noRetry: hết lượt thì xong luôn (không bắt làm lại câu sai).
 // Làm tiếp đề dở: start / onProgress dùng { idx, right, round, queue, wrongs } (queue, wrongs = số thứ tự câu trong items).
-function PracticeRunner({ items, title, renderPrompt, renderNote, onAnswer, onExit, colors, accent, btnBg, btnFg, doneActions, autoNextOnRight, letters = true, doneNote, revealOnWrong = true, onComplete, fixed, noRetry, start, onProgress, onShow }) {
+function PracticeRunner({ items, title, renderPrompt, renderNote, onAnswer, onExit, colors, accent, btnBg, btnFg, doneActions, autoNextOnRight, letters = true, doneNote, revealOnWrong = true, onComplete, fixed, noRetry, start, onProgress, onShow, headerExtra }) {
   const pickIdx = (list) => (Array.isArray(list) ? list.map((i) => items[i]).filter(Boolean) : null);
   const [queue, setQueue] = useState(() => (start?.round > 0 && pickIdx(start.queue)?.length ? pickIdx(start.queue) : items));
   const [idx, setIdx] = useState(() => start?.idx || 0);
@@ -296,6 +296,7 @@ function PracticeRunner({ items, title, renderPrompt, renderNote, onAnswer, onEx
         <Text style={[styles.playTitle, { color: colors.textMuted }]} numberOfLines={1}>
           {round > 0 ? `Làm lại câu sai, ${idx + 1} trên ${queue.length}` : `${title}, ${idx + 1} trên ${queue.length}`}
         </Text>
+        {headerExtra}
         {onExit && (
           <TouchableOpacity onPress={onExit} hitSlop={10} accessibilityRole="button" accessibilityLabel="Dừng phiên học">
             <Text style={[styles.stopText, { color: colors.textMuted }]}>Dừng</Text>

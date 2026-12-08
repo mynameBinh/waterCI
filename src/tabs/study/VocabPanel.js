@@ -1,5 +1,6 @@
 // Khung Học từ vựng: sổ từ, học bộ hôm nay, học thêm, ôn tập, sổ từ đã thuộc
 import { Ionicons } from "@expo/vector-icons";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { File as ExpoFile } from "expo-file-system";
 import * as Haptics from "expo-haptics";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
@@ -40,9 +41,11 @@ import {
   meaningHint,
   NET_ERR,
   originLabel,
+  autoSpeakReady,
   speak,
   stopSpeak,
   tap,
+  useAutoSpeak,
   usePendingSync,
   useReduceMotion,
 } from "./utils";
@@ -406,6 +409,10 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey, owner, da
   const [setup, setSetup] = useState(hasInit && !initialData.languages.length ? { initial: null } : null); // { initial } | null
   const busy = useRef(false);
   const [session, setSession] = useState(null);
+  const sessionRef = useRef(null);
+  const [autoSpeak, setAutoSpeak] = useAutoSpeak(); // tự đọc từ mới: bật / tắt ở đầu phiên học
+  sessionRef.current = session;
+  const scoreRef = useRef(null);
   const [err, setErr] = useState("");
   const [peek, setPeek] = useState(null); // từ đang hiện phiên âm (mặc định ẩn, chỉ hiện khi bấm nút Phiên âm)
   const [allDone, setAllDone] = useState(false); // vừa học xong bộ hôm nay của mọi ngôn ngữ
@@ -441,7 +448,12 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey, owner, da
     // gửi nốt câu trả lời kẹt lần trước (mất mạng) rồi mới tải tiến độ cho đúng
     flush()
       .catch(() => 0)
-      .then(() => load(hasInit));
+      .then(() => load(hasInit))
+      .then((d) => restore(d))
+      .catch(() => {})
+      .finally(() => {
+        restored.current = true;
+      });
   }, [load]); // eslint-disable-line react-hooks/exhaustive-deps
   // Sang ngày mới / mở lại app: tải lại tiến độ (về 0 khi qua 0 giờ). Đang học dở thì để yên, về sổ từ sẽ tải lại.
   // rời phiên học (Dừng, xong lượt, đóng khung) -> tắt giọng đọc đang dở
@@ -451,6 +463,102 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey, owner, da
   useEffect(() => stopSpeak, []);
   const viewRef = useRef(view);
   viewRef.current = view;
+
+  // ── Phiên đang học dở: lưu GỌN trên máy (1 bản / tài khoản, ghi đè), xong hoặc bấm Dừng là xoá.
+  //    Đóng khung Học từ vựng / tắt app rồi mở lại -> vào lại đúng câu, đúng thẻ đang làm.
+  //    Bộ hôm nay chỉ lưu danh sách từ (nội dung tải lại từ server); học thêm / ôn tập lưu luôn các từ (vài KB).
+  const snapKey = `study.vocab.session.v1.${owner || "anon"}`;
+  const progRef = useRef(null); // { idx, round, queue, wrongs, right } của phiên luyện
+  const cardRef = useRef(0); // thẻ đang xem ở bước lật thẻ
+  const restored = useRef(false); // chưa đọc bản lưu thì chưa ghi đè / xoá
+  const persist = useCallback(() => {
+    if (!restored.current) return;
+    const s = sessionRef.current;
+    const v = viewRef.current;
+    if (!s || s.kind === "cards" || (v !== "play" && v !== "cards")) {
+      AsyncStorage.removeItem(snapKey).catch(() => {});
+      return;
+    }
+    const snap = {
+      v: 1,
+      day: localDay(),
+      kind: s.kind,
+      lang: s.lang.language,
+      sday: s.day || null,
+      view: v,
+      keys: s.words.map((w) => w.word),
+      words: s.kind === "learn" ? null : s.words,
+      prog: progRef.current,
+      card: cardRef.current,
+      score: scoreRef.current,
+    };
+    AsyncStorage.setItem(snapKey, JSON.stringify(snap)).catch(() => {});
+  }, [snapKey]);
+  const lastKey = useRef(null);
+  useEffect(() => {
+    if (session?.key !== lastKey.current) {
+      // phiên mới (hoặc vừa mở lại): vị trí bắt đầu theo bản lưu, không thì từ đầu
+      lastKey.current = session?.key;
+      progRef.current = session?.start || null;
+      cardRef.current = session?.card || 0;
+    }
+    persist();
+  }, [session, view, persist]);
+  const onProgress = useCallback(
+    (st) => {
+      progRef.current = { ...(progRef.current || {}), ...st };
+      persist();
+    },
+    [persist],
+  );
+  const onCardIndex = useCallback(
+    (n) => {
+      cardRef.current = n;
+      persist();
+    },
+    [persist],
+  );
+  const restore = async (d) => {
+    let snap = null;
+    try {
+      snap = JSON.parse((await AsyncStorage.getItem(snapKey)) || "null");
+    } catch {
+      snap = null;
+    }
+    if (!snap) return;
+    const drop = () => AsyncStorage.removeItem(snapKey).catch(() => {});
+    const idle = () => ["home", "loading"].includes(viewRef.current); // người dùng đã tự mở việc khác thì thôi
+    const lang = d?.languages?.find((l) => l.language === snap.lang);
+    if (snap.v !== 1 || snap.day !== localDay() || !lang) return drop();
+    if (!idle()) return;
+    let words = snap.words;
+    let all;
+    if (snap.kind === "learn") {
+      const t = await takeToday(lang.language);
+      if (t.day !== snap.sday) return drop();
+      const byWord = new Map(t.words.map((w) => [w.word, fixAnswer(w)]));
+      words = snap.keys.map((k) => byWord.get(k));
+      if (!words.length || words.some((w) => !w)) return drop();
+      all = t.words.map(fixAnswer);
+    } else {
+      if (!Array.isArray(words) || !words.length) return drop();
+      if (snap.kind === "more") all = words;
+    }
+    if (!idle()) return;
+    setPeek(null);
+    setScore(snap.score || null);
+    setSession({
+      kind: snap.kind,
+      lang,
+      day: snap.sday || undefined,
+      words,
+      all,
+      key: Date.now(),
+      start: snap.prog || undefined,
+      card: snap.card || 0,
+    });
+    setView(snap.view === "cards" ? "cards" : "play");
+  };
   const seen = useRef({ day, tick });
   useEffect(() => {
     const prev = seen.current;
@@ -547,7 +655,7 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey, owner, da
         if (kind === "cards") {
           // mở flashcard ôn lại bộ hôm nay (đã xong) -> chỉ xem, không bắt lật hết
           if (!d.words?.length) throw new Error("Chưa có bộ từ hôm nay.");
-          const cards = d.words.map(fixAnswer);
+          const cards = [...d.words, ...(d.extra_words || [])].map(fixAnswer); // cả từ học thêm hôm nay: 10 + 10 = 20 thẻ
           setSession({ kind, lang, day, words: cards, all: cards, key: Date.now() });
           setView("cards");
           return;
@@ -659,6 +767,7 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey, owner, da
   };
 
   const [score, setScore] = useState(null); // { right, total } số đúng ngay lần đầu của phiên vừa học
+  scoreRef.current = score;
   const [learnedLang, setLearnedLang] = useState(null); // ngôn ngữ đang xem sổ từ đã thuộc
   const onPlayComplete = useCallback((right, total) => {
     setScore({ right, total });
@@ -844,6 +953,8 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey, owner, da
         colors={colors}
         reduceMotion={reduceMotion}
         browse={session.kind === "cards"}
+        startIdx={session.kind === "cards" ? 0 : session.card || 0}
+        onIndex={onCardIndex}
         onFinish={
           session.kind === "more" ? async () => setView("summary") : session.kind === "cards" ? async () => backHome() : completeToday
         }
@@ -911,7 +1022,25 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey, owner, da
         fixed
         onAnswer={onAnswer}
         onExit={backHome}
-        onShow={(w) => speak(w.word, session.lang.language)} // hiện từ mới là tự đọc; nút loa trên thẻ để nghe lại
+        start={session.start}
+        onProgress={onProgress}
+        // hiện từ mới là tự đọc (nếu đang bật); nút loa trên thẻ luôn bấm nghe lại được
+        onShow={(w) => autoSpeakReady().then((on) => on && speak(w.word, session.lang.language))}
+        headerExtra={
+          <TouchableOpacity
+            onPress={() => {
+              tap();
+              setAutoSpeak(!autoSpeak);
+            }}
+            hitSlop={10}
+            style={styles.soundToggle}
+            accessibilityRole="switch"
+            accessibilityState={{ checked: autoSpeak }}
+            accessibilityLabel={autoSpeak ? "Tự đọc từ mới đang bật, chạm để tắt" : "Tự đọc từ mới đang tắt, chạm để bật"}
+          >
+            <Ionicons name={autoSpeak ? "volume-high-outline" : "volume-mute-outline"} size={20} color={autoSpeak ? A.vocab : colors.textMuted} />
+          </TouchableOpacity>
+        }
         renderPrompt={(w, answered) => (
           <Paper ring style={styles.flashcard}>
             <View style={[styles.flashBody, answered && styles.flashBodyDone]}>
