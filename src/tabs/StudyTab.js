@@ -910,29 +910,37 @@ const fmtOrigin = (lang, s) => {
 };
 
 // Một dòng "nhãn: nội dung" trong phần giải thích / mặt sau thẻ
-// Mặt chữ từng chữ Hán / kanji: chữ to bên trái, bên phải là bộ thủ, thành phần và cấu tạo (gợi ý khi chọn sai)
+// Mặt chữ từng chữ Hán / kanji: chữ to bên trái; bên phải là Hán tự (âm Hán Việt), đủ các bộ thủ / thành phần,
+// cấu tạo của từng thành phần và các phần ghép lại ra nghĩa gì
 const GLYPH_LANGS = ["zh", "ja"]; // có chữ Hán thật (tiếng Hàn viết Hangul)
+const glyphsOf = (w) => (w.glyphs || []).filter((g) => Array.isArray(g.parts) && g.parts.length); // dạng cũ (chuỗi) bỏ qua
 const GlyphHints = ({ glyphs, colors, accent }) => (
   <View style={styles.glyphList}>
     {glyphs.map((g, i) => (
       <View key={`${g.c}${i}`} style={[styles.glyphRow, { borderColor: colors.border }]}>
         <Text style={[styles.glyphChar, { color: accent }]}>{g.c}</Text>
         <View style={styles.flex}>
-          {!!g.radical && (
-            <Text style={[styles.glyphLine, { color: colors.text }]}>
-              <Text style={[styles.glyphKey, { color: colors.textMuted }]}>Bộ thủ </Text>
-              {g.radical}
-            </Text>
-          )}
-          {!!g.parts && (
-            <Text style={[styles.glyphLine, { color: colors.text }]}>
-              <Text style={[styles.glyphKey, { color: colors.textMuted }]}>Ghép từ </Text>
-              {g.parts}
-            </Text>
-          )}
+          <Text style={[styles.glyphLine, { color: colors.text }]}>
+            <Text style={[styles.glyphKey, { color: colors.textMuted }]}>Hán tự </Text>
+            {g.c}
+            {g.han ? ` ${g.han}` : ""}
+          </Text>
+          <Text style={[styles.glyphLine, { color: colors.text }]}>
+            <Text style={[styles.glyphKey, { color: colors.textMuted }]}>Bộ thủ </Text>
+            {g.parts.map((p) => `${p.p} ${p.name || ""}${p.mean ? ` (${p.mean})` : ""}`.trim()).join("  ·  ")}
+          </Text>
+          <Text style={[styles.glyphKey, styles.glyphHead, { color: colors.textMuted }]}>Cấu tạo</Text>
+          {g.parts
+            .filter((p) => p.form)
+            .map((p, k) => (
+              <Text key={k} style={[styles.glyphLine, { color: colors.text }]}>
+                <Text style={{ color: accent }}>{p.p}</Text>
+                {`  ${p.form}`}
+              </Text>
+            ))}
           {!!g.how && (
-            <Text style={[styles.glyphLine, { color: colors.text }]}>
-              <Text style={[styles.glyphKey, { color: colors.textMuted }]}>Cấu tạo </Text>
+            <Text style={[styles.glyphLine, styles.glyphHow, { color: colors.text }]}>
+              <Text style={{ color: accent }}>→ </Text>
               {g.how}
             </Text>
           )}
@@ -1876,8 +1884,8 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey, day, tick
               <InfoRow label="Dịch" color={colors.text} labelColor={colors.textMuted} big>
                 {w.meaning}
               </InfoRow>
-              {GLYPH_LANGS.includes(session.lang.language) && w.glyphs?.length > 0 && (
-                <GlyphHints glyphs={w.glyphs} colors={colors} accent={A.vocabPaper} />
+              {GLYPH_LANGS.includes(session.lang.language) && glyphsOf(w).length > 0 && (
+                <GlyphHints glyphs={glyphsOf(w)} colors={colors} accent={A.vocabPaper} />
               )}
               {!!w.example && (
                 <View style={[styles.example, { borderColor: colors.border }]}>
@@ -1903,8 +1911,8 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey, day, tick
                 </InfoRow>
               )}
               {/* Tiếng Trung / Nhật: gợi ý bằng mặt chữ, bộ thủ và cấu tạo từng chữ Hán */}
-              {GLYPH_LANGS.includes(session.lang.language) && w.glyphs?.length ? (
-                <GlyphHints glyphs={w.glyphs} colors={colors} accent={A.vocabPaper} />
+              {GLYPH_LANGS.includes(session.lang.language) && glyphsOf(w).length ? (
+                <GlyphHints glyphs={glyphsOf(w)} colors={colors} accent={A.vocabPaper} />
               ) : (
                 <>
               <InfoRow label="Gợi ý" color={colors.text} labelColor={colors.textMuted}>
@@ -3272,6 +3280,8 @@ const styles = StyleSheet.create({
   glyphChar: { fontSize: 34, lineHeight: 40, fontWeight: "600", minWidth: 40, textAlign: "center" },
   glyphLine: { fontSize: 13.5, lineHeight: 19 },
   glyphKey: { fontSize: 12, fontWeight: "700" },
+  glyphHead: { marginTop: 2 },
+  glyphHow: { marginTop: 2, fontWeight: "600" },
   infoLabel: { width: 70, fontSize: 13, fontWeight: "600" },
   infoValue: { flex: 1, fontSize: 15, lineHeight: 21, fontWeight: "600" },
   infoValueBig: { fontSize: 17, fontWeight: "800" },
