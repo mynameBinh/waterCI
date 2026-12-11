@@ -8,7 +8,7 @@
 //
 // Từ vựng: tối đa 2 ngôn ngữ. Thêm ngôn ngữ qua 3 bước: ngôn ngữ -> trình độ theo chuẩn của tiếng đó (CEFR, JLPT, HSK, TOPIK...)
 // -> số từ mỗi ngày (mặc định 10). Mỗi ngôn ngữ có sẵn một bộ từ của NGÀY (AI ra trước 00:00, backend lưu tiến độ).
-// Đúng -> cất vào sổ, 3 ngày sau vào Ôn tập. Sai -> làm lại cuối phiên. Học xong bộ của mọi ngôn ngữ = một điều kiện để chuỗi +1.
+// Đúng -> cất vào sổ, 3 ngày sau vào Ôn tập. Sai -> làm lại cuối phiên. Học từ vựng không ảnh hưởng chuỗi (streak).
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Animated, Easing, Keyboard, StyleSheet, Text, View } from "react-native";

@@ -983,9 +983,9 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey, owner, da
         )}
         {allDone && (
           <View style={[styles.streakNote, { backgroundColor: tint(A.vocabBg, 0x26) }]}>
-            <Ionicons name="flame" size={18} color={PEN_RED} />
+            <Ionicons name="checkmark-circle" size={18} color={PEN_RED} />
             <Text style={[styles.streakNoteText, { color: colors.text }]}>
-              Xong từ vựng hôm nay của mọi ngôn ngữ, đã tính vào chuỗi ngày.
+              Xong từ vựng hôm nay của mọi ngôn ngữ rồi!
             </Text>
           </View>
         )}
@@ -1189,9 +1189,9 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey, owner, da
         doneNote={
           allDone ? (
             <View style={[styles.streakNote, { backgroundColor: tint(HILITE, 0x55) }]}>
-              <Ionicons name="flame" size={18} color={PEN_RED} />
+              <Ionicons name="checkmark-circle" size={18} color={PEN_RED} />
               <Text style={[styles.streakNoteText, { color: colors.text }]}>
-                Xong từ vựng hôm nay của mọi ngôn ngữ, đã tính vào chuỗi ngày.
+                Xong từ vựng hôm nay của mọi ngôn ngữ rồi!
               </Text>
             </View>
           ) : null
@@ -1210,7 +1210,7 @@ function VocabPanel({ api, colors, onLanguages, initialData, cacheKey, owner, da
       <Text style={[styles.body, { color: colors.textMuted }]} numberOfLines={2}>
         {langs.length && finished === langs.length
           ? "Hôm nay xong hết rồi. Bộ từ mới có lúc 0 giờ."
-          : "Học xong mọi ngôn ngữ hôm nay để giữ chuỗi."}
+          : "Mỗi ngày một bộ từ mới cho từng ngôn ngữ."}
       </Text>
       {!!err && <Text style={[styles.err, { color: PEN_RED }]}>{err}</Text>}
       <View style={styles.deckStack}>

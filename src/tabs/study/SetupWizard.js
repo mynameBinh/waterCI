@@ -91,7 +91,7 @@ function SetupWizard({ catalog, counts, defaultCount, minCount = 10, maxCount = 
     countText === "" || Number.isNaN(typed)
       ? `Nhập số từ, ít nhất ${minCount}`
       : typed < minCount
-        ? `Ít nhất ${minCount} từ mỗi ngày để giữ chuỗi`
+        ? `Ít nhất ${minCount} từ mỗi ngày`
         : typed > maxCount
           ? `Tối đa ${maxCount} từ mỗi ngày`
           : "";
@@ -309,7 +309,7 @@ function SetupWizard({ catalog, counts, defaultCount, minCount = 10, maxCount = 
               </TouchableOpacity>
             </View>
             <Text style={[styles.small, { color: countErr ? PEN_RED : colors.textMuted }]}>
-              {countErr || `Ít nhất ${minCount} từ mỗi ngày để giữ chuỗi, tối đa ${maxCount}.`}
+              {countErr || `Ít nhất ${minCount}, tối đa ${maxCount} từ mỗi ngày.`}
             </Text>
             <View style={styles.countRow}>
               {counts.map((n) => {
